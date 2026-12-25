@@ -12,6 +12,23 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 app = Flask(__name__)
+@app.route("/manifest.json")
+def manifest():
+    return jsonify({
+        "name": "Live Translator",
+        "short_name": "Translator",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#0b0f19",
+        "theme_color": "#0b0f19",
+        "icons": [
+            {
+                "src": "https://cdn-icons-png.flaticon.com/512/3898/3898082.png",
+                "sizes": "512x512",
+                "type": "image/png"
+            }
+        ]
+    })
 
 # Pamćenje konteksta u memoriji
 istorija_izvor = []
@@ -177,6 +194,7 @@ HTML_STRANICA = """
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<link rel="manifest" href="/manifest.json">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Live Translator</title>

@@ -529,7 +529,7 @@ def translate():
         istorija_izvor.append(novi_tekst)
         kontekst = " ".join(istorija_izvor[:-1])
 
-       prompt_prevod = (
+        prompt_prevod = (
                 f"You are a strict, professional translator. Translate ONLY the NEW sentence from {src} into {dst}. "
                 f"CRITICAL: NEVER translate, alter, or guess literal meanings of proper nouns, names, or places. "
                 f"If {dst} is Serbian, use Latin script. Use the previous context only to understand meaning. "

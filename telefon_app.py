@@ -296,6 +296,8 @@ let dstLang = localStorage.getItem("zadnji_dst") || "German";
   }
 
   function osveziEkran() {
+  localStorage.setItem("zadnji_src", srcLang);
+localStorage.setItem("zadnji_dst", dstLang);
     document.getElementById("srcLabel").innerText = "🔍 " + srcLang;
     document.getElementById("dstLabel").innerText = "🔍 " + dstLang;
   }

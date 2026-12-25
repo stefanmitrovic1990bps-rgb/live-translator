@@ -490,6 +490,7 @@ localStorage.setItem("zadnji_dst", dstLang);
       btn.innerText = "🎤 TALK";
     }
   }
+  osveziEkran();
 </script>
 </body>
 </html>

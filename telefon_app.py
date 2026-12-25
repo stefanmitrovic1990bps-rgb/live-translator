@@ -272,8 +272,8 @@ HTML_STRANICA = """
     }
   } catch (e) {}
 
-  let srcLang = "English";
-  let dstLang = "German";
+  let srcLang = localStorage.getItem("zadnji_src") || "English";
+let dstLang = localStorage.getItem("zadnji_dst") || "German";
   let aktivnaStrana = "src";
   let snimam = false;
   let mediaRecorder;

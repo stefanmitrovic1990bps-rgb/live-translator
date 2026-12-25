@@ -1,0 +1,558 @@
+import io
+import os
+import socket
+import time
+import wave
+from flask import Flask, request, jsonify, render_template_string
+from google import genai
+from google.genai import types
+
+# API ključ se čita iz bezbednih podešavanja servera (Environment Variables)
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+client = genai.Client(api_key=GEMINI_API_KEY)
+
+app = Flask(__name__)
+
+# Pamćenje konteksta u memoriji
+istorija_izvor = []
+
+# Redosled: Engleski prvi, Nemački drugi, Kineski treći, pa ostali jezici
+LANGUAGES = [
+    ("English", "en-US"),
+    ("German", "de-DE"),
+    ("Chinese (Mandarin)", "zh-CN"),
+    ("Serbian", "sr-RS"),
+    ("Spanish", "es-ES"),
+    ("French", "fr-FR"),
+    ("Italian", "it-IT"),
+    ("Portuguese", "pt-PT"),
+    ("Russian", "ru-RU"),
+    ("Arabic", "ar-SA"),
+    ("Hindi", "hi-IN"),
+    ("Japanese", "ja-JP"),
+    ("Korean", "ko-KR"),
+    ("Turkish", "tr-TR"),
+    ("Dutch", "nl-NL"),
+    ("Polish", "pl-PL"),
+    ("Hungarian", "hu-HU"),
+    ("Romanian", "ro-RO"),
+    ("Bulgarian", "bg-BG"),
+    ("Croatian", "hr-HR"),
+    ("Bosnian", "bs-BA"),
+    ("Montenegrin", "sr-ME"),
+    ("Slovenian", "sl-SI"),
+    ("Macedonian", "mk-MK"),
+    ("Albanian", "sq-AL"),
+    ("Greek", "el-GR"),
+    ("Czech", "cs-CZ"),
+    ("Slovak", "sk-SK"),
+    ("Ukrainian", "uk-UA"),
+    ("Swedish", "sv-SE"),
+    ("Norwegian", "nb-NO"),
+    ("Danish", "da-DK"),
+    ("Finnish", "fi-FI"),
+    ("Hebrew", "he-IL"),
+    ("Vietnamese", "vi-VN"),
+    ("Thai", "th-TH"),
+    ("Indonesian", "id-ID"),
+    ("Malay", "ms-MY"),
+    ("Filipino", "fil-PH"),
+    ("Persian", "fa-IR"),
+    ("Urdu", "ur-PK"),
+    ("Bengali", "bn-BD"),
+    ("Punjabi", "pa-IN"),
+    ("Tamil", "ta-IN"),
+    ("Telugu", "te-IN"),
+    ("Marathi", "mr-IN"),
+    ("Gujarati", "gu-IN"),
+    ("Kannada", "kn-IN"),
+    ("Malayalam", "ml-IN"),
+    ("Swahili", "sw-KE"),
+    ("Afrikaans", "af-ZA"),
+    ("Amharic", "am-ET"),
+    ("Armenian", "hy-AM"),
+    ("Azerbaijani", "az-AZ"),
+    ("Basque", "eu-ES"),
+    ("Belarusian", "be-BY"),
+    ("Burmese", "my-MM"),
+    ("Catalan", "ca-ES"),
+    ("Chinese (Cantonese)", "zh-HK"),
+    ("Estonian", "et-EE"),
+    ("Galician", "gl-ES"),
+    ("Georgian", "ka-GE"),
+    ("Icelandic", "is-IS"),
+    ("Irish", "ga-IE"),
+    ("Kazakh", "kk-KZ"),
+    ("Khmer", "km-KH"),
+    ("Kurdish", "ku-TR"),
+    ("Kyrgyz", "ky-KG"),
+    ("Lao", "lo-LA"),
+    ("Latvian", "lv-LV"),
+    ("Lithuanian", "lt-LT"),
+    ("Luxembourgish", "lb-LU"),
+    ("Maltese", "mt-MT"),
+    ("Mongolian", "mn-MN"),
+    ("Nepali", "ne-NP"),
+    ("Pashto", "ps-AF"),
+    ("Sinhala", "si-LK"),
+    ("Somali", "so-SO"),
+    ("Tajik", "tg-TJ"),
+    ("Uzbek", "uz-UZ"),
+    ("Welsh", "cy-GB"),
+    ("Yoruba", "yo-NG"),
+    ("Zulu", "zu-ZA"),
+    ("Assamese", "as-IN"),
+    ("Aymara", "ay-BO"),
+    ("Bambara", "bm-ML"),
+    ("Bashkir", "ba-RU"),
+    ("Bhojpuri", "bho-IN"),
+    ("Cebuano", "ceb-PH"),
+    ("Chichewa", "ny-MW"),
+    ("Chuvash", "cv-RU"),
+    ("Corsican", "co-FR"),
+    ("Dhivehi", "dv-MV"),
+    ("Dogri", "doi-IN"),
+    ("Esperanto", "eo"),
+    ("Ewe", "ee-GH"),
+    ("Faroese", "fo-FO"),
+    ("Frisian", "fy-NL"),
+    ("Guarani", "gn-PY"),
+    ("Haitian Creole", "ht-HT"),
+    ("Hausa", "ha-NG"),
+    ("Hawaiian", "haw-US"),
+    ("Hmong", "hmn"),
+    ("Igbo", "ig-NG"),
+    ("Ilocano", "ilo-PH"),
+    ("Inuktitut", "iu-CA"),
+    ("Javanese", "jv-ID"),
+    ("Kinyarwanda", "rw-RW"),
+    ("Konkani", "kok-IN"),
+    ("Krio", "kri-SL"),
+    ("Latin", "la"),
+    ("Lingala", "ln-CD"),
+    ("Luganda", "lg-UG"),
+    ("Maithili", "mai-IN"),
+    ("Malagasy", "mg-MG"),
+    ("Maori", "mi-NZ"),
+    ("Meiteilon", "mni-IN"),
+    ("Mizo", "lus-IN"),
+    ("Odia", "or-IN"),
+    ("Oromo", "om-ET"),
+    ("Quechua", "qu-PE"),
+    ("Samoan", "sm-WS"),
+    ("Sanskrit", "sa-IN"),
+    ("Scots Gaelic", "gd-GB"),
+    ("Sepedi", "nso-ZA"),
+    ("Sesotho", "st-ZA"),
+    ("Shona", "sn-ZW"),
+    ("Sindhi", "sd-PK"),
+    ("Sundanese", "su-ID"),
+    ("Tatar", "tt-RU"),
+    ("Tibetan", "bo-CN"),
+    ("Tigrinya", "ti-ER"),
+    ("Tsonga", "ts-ZA"),
+    ("Turkmen", "tk-TM"),
+    ("Twi", "ak-GH"),
+    ("Uyghur", "ug-CN"),
+    ("Wolof", "wo-SN"),
+    ("Xhosa", "xh-ZA"),
+    ("Yiddish", "yi"),
+]
+
+# Pomoćna funkcija sa automatskim ponovnim pokušajem kod 503 greške
+def pozovi_gemini(contents):
+    for pokusaj in range(3):
+        try:
+            return client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=contents
+            )
+        except Exception as e:
+            if pokusaj < 2 and ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)):
+                time.sleep(1.2)
+                continue
+            raise e
+
+HTML_STRANICA = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Live Translator</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100vh; padding: 16px; }
+  .top-bar { display: flex; align-items: center; justify-content: space-between; background: #1e293b; padding: 12px 12px; border-radius: 16px; margin-bottom: 16px; gap: 8px; }
+  .lang { font-size: 16px; font-weight: 600; flex: 1; text-align: center; background: #0f172a; color: #f8fafc; padding: 10px 8px; border-radius: 10px; border: 1px solid #334155; cursor: pointer; }
+  .swap-btn { background: #3b82f6; color: white; border: none; border-radius: 50%; width: 46px; height: 46px; font-size: 20px; cursor: pointer; flex-shrink: 0; }
+  .swap-btn:active { background: #2563eb; transform: scale(0.95); }
+  .chat-box { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; }
+  .bubble { padding: 14px 16px; border-radius: 16px; line-height: 1.4; font-size: 17px; }
+  .src { background: #1e293b; color: #cbd5e1; align-self: flex-start; max-width: 90%; }
+  .dst { background: #065f46; color: #ecfdf5; align-self: flex-end; max-width: 90%; font-weight: 500; }
+  .speak-btn { background: transparent; border: none; color: #a7f3d0; font-size: 14px; cursor: pointer; padding: 6px 0 0 0; margin-top: 4px; display: inline-flex; align-items: center; gap: 6px; }
+  .speak-btn:active { transform: scale(0.95); opacity: 0.8; }
+  .status { text-align: center; color: #94a3b8; font-size: 14px; margin-bottom: 10px; min-height: 20px; }
+  .controls { display: flex; gap: 10px; align-items: center; justify-content: center; padding-bottom: 10px; }
+  .mic-btn { flex: 1; max-width: 240px; height: 64px; border-radius: 32px; border: none; background: #22c55e; color: #052e16; font-size: 19px; font-weight: 700; cursor: pointer; transition: 0.2s; }
+  .mic-btn.recording { background: #ef4444; color: white; animation: pulse 1.2s infinite; }
+  .icon-btn { width: 52px; height: 52px; border-radius: 26px; border: none; background: #334155; color: #f8fafc; font-size: 20px; cursor: pointer; flex-shrink: 0; }
+  .icon-btn:active { background: #475569; transform: scale(0.95); }
+  @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+
+  /* Prozor sa lupom za izbor jezika */
+  .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.92); z-index: 999; flex-direction: column; padding: 16px; }
+  .modal.open { display: flex; }
+  .modal-header { display: flex; gap: 8px; margin-bottom: 12px; }
+  .search-input { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid #3b82f6; background: #1e293b; color: white; font-size: 16px; outline: none; }
+  .close-btn { padding: 0 16px; border-radius: 12px; border: none; background: #334155; color: white; font-size: 18px; cursor: pointer; }
+  .lang-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .lang-item { padding: 14px 16px; background: #1e293b; border-radius: 10px; font-size: 16px; cursor: pointer; }
+  .lang-item:active { background: #2563eb; }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <button class="lang" id="srcLabel" onclick="otvoriPretragu('src')">🔍 English</button>
+  <button class="swap-btn" onclick="zameniJezike()">⇄</button>
+  <button class="lang" id="dstLabel" onclick="otvoriPretragu('dst')">🔍 German</button>
+</div>
+
+<div class="chat-box" id="chatBox"></div>
+<div class="status" id="status">Ready. Tap microphone to speak.</div>
+
+<div class="controls">
+  <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑</button>
+  <button class="icon-btn" onclick="podeliAplikaciju()" title="Share app">📤</button>
+  <button class="icon-btn" onclick="document.getElementById('cameraInput').click()" title="Translate photo">📷</button>
+  <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="posaljiSliku(this)">
+  <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()">🎤 TALK</button>
+</div>
+
+<div class="modal" id="langModal">
+  <div class="modal-header">
+    <input type="text" class="search-input" id="searchInput" placeholder="🔍 Search language..." oninput="filtrirajJezike()">
+    <button class="close-btn" onclick="zatvoriPretragu()">✕</button>
+  </div>
+  <div class="lang-list" id="langList"></div>
+</div>
+
+<script>
+  const SVI_JEZICI_DEFAULT = {{ languages | tojson }};
+  let listaJezika = [...SVI_JEZICI_DEFAULT];
+
+  // Učitaj sačuvani redosled jezika (poslednji kliknut ide na 1. mesto)
+  try {
+    const saved = JSON.parse(localStorage.getItem("redosled_jezika") || "null");
+    if (Array.isArray(saved) && saved.length > 0) {
+      const mapa = new Map(SVI_JEZICI_DEFAULT.map(x => [x[0], x]));
+      const uredjena = saved.map(ime => mapa.get(ime)).filter(Boolean);
+      const ostali = SVI_JEZICI_DEFAULT.filter(x => !saved.includes(x[0]));
+      listaJezika = [...uredjena, ...ostali];
+    }
+  } catch (e) {}
+
+  let srcLang = "English";
+  let dstLang = "German";
+  let aktivnaStrana = "src";
+  let snimam = false;
+  let mediaRecorder;
+  let audioChunks = [];
+
+  function nadjiKod(ime) {
+    const found = SVI_JEZICI_DEFAULT.find(x => x[0] === ime);
+    return found ? found[1] : "en-US";
+  }
+
+  function pomeriNaVrh(ime) {
+    const idx = listaJezika.findIndex(x => x[0] === ime);
+    if (idx > -1) {
+      const [izabrani] = listaJezika.splice(idx, 1);
+      listaJezika.unshift(izabrani);
+      try {
+        localStorage.setItem("redosled_jezika", JSON.stringify(listaJezika.map(x => x[0])));
+      } catch (e) {}
+    }
+  }
+
+  function osveziEkran() {
+    document.getElementById("srcLabel").innerText = "🔍 " + srcLang;
+    document.getElementById("dstLabel").innerText = "🔍 " + dstLang;
+  }
+
+  function otvoriPretragu(strana) {
+    aktivnaStrana = strana;
+    document.getElementById("searchInput").value = "";
+    prikaziListu(listaJezika);
+    document.getElementById("langModal").classList.add("open");
+    setTimeout(() => document.getElementById("searchInput").focus(), 100);
+  }
+
+  function zatvoriPretragu() {
+    document.getElementById("langModal").classList.remove("open");
+  }
+
+  function prikaziListu(lista) {
+    const container = document.getElementById("langList");
+    container.innerHTML = "";
+    lista.forEach(item => {
+      const div = document.createElement("div");
+      div.className = "lang-item";
+      div.innerText = item[0];
+      div.onclick = async () => {
+        if (aktivnaStrana === "src") srcLang = item[0];
+        else dstLang = item[0];
+        pomeriNaVrh(item[0]);
+        osveziEkran();
+        zatvoriPretragu();
+        document.getElementById("chatBox").innerHTML = "";
+        document.getElementById("status").innerText = `${srcLang} → ${dstLang}`;
+        await fetch("/reset", { method: "POST" });
+      };
+      container.appendChild(div);
+    });
+  }
+
+  function filtrirajJezike() {
+    const upit = document.getElementById("searchInput").value.toLowerCase();
+    const filtrirani = listaJezika.filter(item => item[0].toLowerCase().includes(upit));
+    prikaziListu(filtrirani);
+  }
+
+  async function zameniJezike() {
+    let temp = srcLang;
+    srcLang = dstLang;
+    dstLang = temp;
+    osveziEkran();
+    document.getElementById("chatBox").innerHTML = "";
+    document.getElementById("status").innerText = `${srcLang} → ${dstLang}`;
+    await fetch("/reset", { method: "POST" });
+  }
+
+  async function novaPrica() {
+    document.getElementById("chatBox").innerHTML = "";
+    document.getElementById("status").innerText = "Cleared.";
+    await fetch("/reset", { method: "POST" });
+  }
+
+  // Deljenje aplikacije na Viber, WhatsApp, Telegram i društvene mreže
+  async function podeliAplikaciju() {
+    const shareData = {
+      title: "Live Translator AI",
+      text: "Check out this awesome real-time AI voice & camera translator! Works great for travel, work and daily conversations.",
+      url: window.location.href
+    };
+    if (navigator.share) {
+      try {
+        await navigator.share(shareData);
+      } catch (e) {}
+    } else {
+      try {
+        await navigator.clipboard.writeText(shareData.text + " " + shareData.url);
+        document.getElementById("status").innerText = "Link copied! Paste in Viber/WhatsApp/Telegram.";
+      } catch (e) {
+        alert("Copy this link: " + shareData.url);
+      }
+    }
+  }
+
+  function dodajPoruku(tekst, klasa, jezik = null) {
+    const div = document.createElement("div");
+    div.className = "bubble " + klasa;
+
+    const span = document.createElement("div");
+    span.innerText = tekst;
+    div.appendChild(span);
+
+    // Dugme za ponovno slušanje ispod svakog prevoda
+    if (klasa === "dst" && jezik) {
+      const btn = document.createElement("button");
+      btn.className = "speak-btn";
+      btn.innerHTML = "🔊 Listen again";
+      btn.onclick = () => procitaj(tekst, jezik);
+      div.appendChild(btn);
+    }
+
+    const box = document.getElementById("chatBox");
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function procitaj(tekst, jezik) {
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(tekst);
+    u.lang = nadjiKod(jezik);
+    u.rate = 1.0;
+    window.speechSynthesis.speak(u);
+  }
+
+  // Slanje slike za prevod teksta (fotoaparat)
+  async function posaljiSliku(input) {
+    if (!input.files || !input.files[0]) return;
+    const file = input.files[0];
+    const status = document.getElementById("status");
+    status.innerText = "Reading & translating photo...";
+    const formData = new FormData();
+    formData.append("image", file);
+    formData.append("dst", dstLang);
+
+    try {
+      const res = await fetch("/translate_image", { method: "POST", body: formData });
+      const data = await res.json();
+      if (data.error) {
+        status.innerText = "Error: " + data.error;
+        return;
+      }
+      if (!data.translated) {
+        status.innerText = "No text found in image.";
+        return;
+      }
+      dodajPoruku("📷 " + (data.original || "Photo text"), "src");
+      dodajPoruku(data.translated, "dst", dstLang);
+      status.innerText = "Done.";
+      procitaj(data.translated, dstLang);
+    } catch (err) {
+      status.innerText = "Photo error: " + err.message;
+    } finally {
+      input.value = "";
+    }
+  }
+
+  async function toggleSnimanje() {
+    const btn = document.getElementById("micBtn");
+    const status = document.getElementById("status");
+
+    if (!snimam) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+        mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+        mediaRecorder.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          const blob = new Blob(audioChunks, { type: "audio/webm" });
+          status.innerText = "Translating with Gemini AI...";
+          const formData = new FormData();
+          formData.append("audio", blob, "govor.webm");
+          formData.append("src", srcLang);
+          formData.append("dst", dstLang);
+
+          const res = await fetch("/translate", { method: "POST", body: formData });
+          const data = await res.json();
+          if (data.error) {
+            status.innerText = "Error: " + data.error;
+            return;
+          }
+          if (!data.original) {
+            status.innerText = "No speech detected. Try again.";
+            return;
+          }
+          dodajPoruku(data.original, "src");
+          dodajPoruku(data.translated, "dst", dstLang);
+          status.innerText = "Done.";
+          procitaj(data.translated, dstLang);
+        };
+        mediaRecorder.start();
+        snimam = true;
+        btn.classList.add("recording");
+        btn.innerText = "⏹ STOP";
+        status.innerText = `Listening (${srcLang})...`;
+      } catch (err) {
+        status.innerText = "Microphone error: " + err.message;
+      }
+    } else {
+      mediaRecorder.stop();
+      snimam = false;
+      btn.classList.remove("recording");
+      btn.innerText = "🎤 TALK";
+    }
+  }
+</script>
+</body>
+</html>
+"""
+
+@app.route("/")
+def index():
+    return render_template_string(HTML_STRANICA, languages=LANGUAGES)
+
+@app.route("/reset", methods=["POST"])
+def reset():
+    istorija_izvor.clear()
+    return jsonify({"ok": True})
+
+@app.route("/translate", methods=["POST"])
+def translate():
+    audio_file = request.files.get("audio")
+    src = request.form.get("src", "English")
+    dst = request.form.get("dst", "German")
+
+    if not audio_file:
+        return jsonify({"error": "No audio file."}), 400
+
+    audio_bytes = audio_file.read()
+    mime = audio_file.content_type or "audio/webm"
+
+    try:
+        odgovor_stt = pozovi_gemini([
+            types.Part.from_bytes(data=audio_bytes, mime_type=mime),
+            f"Accurately transcribe this spoken audio in {src}. Use Latin script if Serbian. Return ONLY the spoken words, nothing else. If there is no speech, return empty."
+        ])
+        novi_tekst = (odgovor_stt.text or "").strip()
+        if not novi_tekst:
+            return jsonify({"original": "", "translated": ""})
+
+        istorija_izvor.append(novi_tekst)
+        kontekst = " ".join(istorija_izvor[:-1])
+
+        prompt_prevod = (
+            f"You are a professional translator. Translate ONLY the NEW sentence from {src} into natural, fluent {dst} "
+            f"(if {dst} is Serbian, use Latin script). Use the previous context only to stay consistent, do NOT translate or repeat the context. "
+            f"Fix obvious speech-to-text typos mentally. Output ONLY the final translation of the NEW sentence.\n\n"
+            f"Previous context: {kontekst if kontekst else 'None'}\n"
+            f"NEW sentence: {novi_tekst}"
+        )
+
+        odgovor_prevod = pozovi_gemini(prompt_prevod)
+        prevod = (odgovor_prevod.text or "").strip()
+        return jsonify({"original": novi_tekst, "translated": prevod})
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/translate_image", methods=["POST"])
+def translate_image():
+    image_file = request.files.get("image")
+    dst = request.form.get("dst", "German")
+
+    if not image_file:
+        return jsonify({"error": "No image file."}), 400
+
+    image_bytes = image_file.read()
+    mime = image_file.content_type or "image/jpeg"
+
+    try:
+        odgovor_ocr = pozovi_gemini([
+            types.Part.from_bytes(data=image_bytes, mime_type=mime),
+            "Extract all visible text from this image accurately. Return ONLY the extracted text, nothing else. If there is no text, return empty."
+        ])
+        tekst = (odgovor_ocr.text or "").strip()
+        if not tekst:
+            return jsonify({"original": "", "translated": ""})
+
+        odgovor_prevod = pozovi_gemini(
+            f"Translate the following text into natural, fluent {dst} (if {dst} is Serbian, use Latin script). "
+            f"Output ONLY the translation.\n\n{tekst}"
+        )
+        prevod = (odgovor_prevod.text or "").strip()
+        return jsonify({"original": tekst, "translated": prevod})
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)

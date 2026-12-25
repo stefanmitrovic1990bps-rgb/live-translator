@@ -509,6 +509,7 @@ def translate():
         kontekst = " ".join(istorija_izvor[:-1])
 
         prompt_prevod = (
+            f"CRITICAL: NEVER translate, alter, or guess literal meanings of proper nouns, personal names, surnames, or names of villages, towns, and cities. Keep them in their exact original form unless there is a universally established official translation in {dst}. "
             f"You are a professional translator. Translate ONLY the NEW sentence from {src} into natural, fluent {dst} "
             f"(if {dst} is Serbian, use Latin script). Use the previous context only to stay consistent, do NOT translate or repeat the context. "
             f"Fix obvious speech-to-text typos mentally. Output ONLY the final translation of the NEW sentence.\n\n"

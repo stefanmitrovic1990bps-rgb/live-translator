@@ -564,42 +564,42 @@ def reset():
 
 @app.route("/translate", methods=["POST"])
 def translate():
-audio_file = request.files.get("audio")
-    src = request.form.get("src", "English")
-    dst = request.form.get("dst", "German")
-
-    if not audio_file:
-        return jsonify({"error": "No audio file."}), 400
-
-    audio_bytes = audio_file.read()
-    mime = audio_file.content_type or "audio/webm"
-
-    try:
-        prompt = (
-            f"Listen carefully to this audio spoken in {src}. "
-            f"The speaker is usually giving short, everyday, practical commands or normal conversation "
-            f"(e.g., about clothes, shoes, tools, gym, work, home, or everyday actions). "
-            f"1. Transcribe accurately in {src} (use Latin script if Serbian). "
-            f"Use strong common sense to fix unclear sounds into real, everyday phrases in {src} "
-            f"(never invent nonsensical medical, political, or financial words if a normal everyday phrase sounds similar). "
-            f"2. Translate that exact meaning naturally into {dst}. "
-            f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
-            f"No markdown, no backticks, no extra text."
-        )
-
-        odgovor = pozovi_gemini([
-            types.Part.from_bytes(data=audio_bytes, mime_type=mime),
-            prompt
-        ])
-
-        raw_text = (odgovor.text or "").strip()
-        if raw_text.startswith("```"):
-            raw_text = raw_text.replace("```json", "").replace("```", "").strip()
-
-        import json
-        rezultat = json.loads(raw_text)
-        novi_tekst = str(rezultat.get("original", "")).strip()
-        prevod = str(rezultat.get("translated", "")).strip()
+    audio_file = request.files.get("audio")
+        src = request.form.get("src", "English")
+        dst = request.form.get("dst", "German")
+    
+        if not audio_file:
+            return jsonify({"error": "No audio file."}), 400
+    
+        audio_bytes = audio_file.read()
+        mime = audio_file.content_type or "audio/webm"
+    
+        try:
+            prompt = (
+                f"Listen carefully to this audio spoken in {src}. "
+                f"The speaker is usually giving short, everyday, practical commands or normal conversation "
+                f"(e.g., about clothes, shoes, tools, gym, work, home, or everyday actions). "
+                f"1. Transcribe accurately in {src} (use Latin script if Serbian). "
+                f"Use strong common sense to fix unclear sounds into real, everyday phrases in {src} "
+                f"(never invent nonsensical medical, political, or financial words if a normal everyday phrase sounds similar). "
+                f"2. Translate that exact meaning naturally into {dst}. "
+                f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
+                f"No markdown, no backticks, no extra text."
+            )
+    
+            odgovor = pozovi_gemini([
+                types.Part.from_bytes(data=audio_bytes, mime_type=mime),
+                prompt
+            ])
+    
+            raw_text = (odgovor.text or "").strip()
+            if raw_text.startswith("```"):
+                raw_text = raw_text.replace("```json", "").replace("```", "").strip()
+    
+            import json
+            rezultat = json.loads(raw_text)
+            novi_tekst = str(rezultat.get("original", "")).strip()
+            prevod = str(rezultat.get("translated", "")).strip()
 
         return jsonify({"original": novi_tekst, "translated": prevod})
 

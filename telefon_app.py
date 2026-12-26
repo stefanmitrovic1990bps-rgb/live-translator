@@ -574,7 +574,7 @@ def translate():
     audio_bytes = audio_file.read()
     mime = audio_file.content_type or "audio/webm"
     try:
-   prompt = (
+        prompt = (
             f"Listen carefully to this audio. The spoken language is STRICTLY {src}. "
             f"NEVER transcribe in German, English, or any other language — always transcribe in {src} "
             f"(use Latin script if Serbian). "

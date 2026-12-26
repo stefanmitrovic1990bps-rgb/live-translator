@@ -249,6 +249,7 @@ HTML_STRANICA = """
   <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑</button>
   <button class="icon-btn" onclick="podeliAplikaciju()" title="Share app">📤</button>
   <button class="icon-btn" onclick="document.getElementById('cameraInput').click()" title="Translate photo">📷</button>
+  <button class="icon-btn" id="muteBtn" onclick="toggleMute()" title="Mute/Unmute">🔊</button>
   <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="posaljiSliku(this)">
   <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()">🎤 TALK</button>
 </div>
@@ -516,6 +517,15 @@ localStorage.setItem("zadnji_dst", dstLang);
     procitaj(data.translated, dstLang);
   } catch (e) {
     status.innerText = "Error: " + e.message;
+  }
+}
+let utisano = false;
+function toggleMute() {
+  utisano = !utisano;
+  const btn = document.getElementById("muteBtn");
+  btn.innerText = utisano ? "🔇" : "🔊";
+  if (utisano && window.speechSynthesis) {
+    window.speechSynthesis.cancel();
   }
 }
 </script>

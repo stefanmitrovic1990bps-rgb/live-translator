@@ -575,35 +575,35 @@ def translate():
     mime = audio_file.content_type or "audio/webm"
 
     try:
-    prompt = (
-            f"Listen carefully to this audio spoken in {src}. "
-            f"The speaker is giving short, everyday, practical commands or normal conversation "
-            f"(e.g., about shoes, clothes, home, gym, work). "
-            f"1. Transcribe accurately in {src} (use Latin script if Serbian). "
-            f"IMPORTANT FOR SERBIAN: Watch out for short commands like 'obuj patike', 'izuj patike', "
-            f"'obuj čarape', 'izuj čarape', 'skini', 'obuci'. Never transcribe them as nonsensical phrases "
-            f"like 'opel u fabrici', 'oboji patike', 'o buj partike', or 'ooj patike' if the sound resembles "
-            f"a normal everyday command. "
-            f"2. Translate that exact meaning naturally into {dst}. "
-            f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
-            f"No markdown, no backticks, no extra text."
-        )
+        prompt = (
+                f"Listen carefully to this audio spoken in {src}. "
+                f"The speaker is giving short, everyday, practical commands or normal conversation "
+                f"(e.g., about shoes, clothes, home, gym, work). "
+                f"1. Transcribe accurately in {src} (use Latin script if Serbian). "
+                f"IMPORTANT FOR SERBIAN: Watch out for short commands like 'obuj patike', 'izuj patike', "
+                f"'obuj čarape', 'izuj čarape', 'skini', 'obuci'. Never transcribe them as nonsensical phrases "
+                f"like 'opel u fabrici', 'oboji patike', 'o buj partike', or 'ooj patike' if the sound resembles "
+                f"a normal everyday command. "
+                f"2. Translate that exact meaning naturally into {dst}. "
+                f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
+                f"No markdown, no backticks, no extra text."
+            )
+    
+            odgovor = pozovi_gemini([
+                types.Part.from_bytes(data=audio_bytes, mime_type=mime),
+                prompt
+            ])
+    
+            raw_text = (odgovor.text or "").strip()
+            if raw_text.startswith("```"):
+                raw_text = raw_text.replace("```json", "").replace("```", "").strip()
+    
+            import json
+            rezultat = json.loads(raw_text)
+            novi_tekst = str(rezultat.get("original", "")).strip()
+            prevod = str(rezultat.get("translated", "")).strip()
 
-        odgovor = pozovi_gemini([
-            types.Part.from_bytes(data=audio_bytes, mime_type=mime),
-            prompt
-        ])
-
-        raw_text = (odgovor.text or "").strip()
-        if raw_text.startswith("```"):
-            raw_text = raw_text.replace("```json", "").replace("```", "").strip()
-
-        import json
-        rezultat = json.loads(raw_text)
-        novi_tekst = str(rezultat.get("original", "")).strip()
-        prevod = str(rezultat.get("translated", "")).strip()
-
-        return jsonify({"original": novi_tekst, "translated": prevod})
+            return jsonify({"original": novi_tekst, "translated": prevod})
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500

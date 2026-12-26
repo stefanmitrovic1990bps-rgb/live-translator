@@ -575,7 +575,7 @@ def translate():
     mime = audio_file.content_type or "audio/webm"
 
     try:
-     prompt = (
+    prompt = (
             f"Listen carefully to this audio spoken in {src}. "
             f"The speaker is giving short, everyday, practical commands or normal conversation "
             f"(e.g., about shoes, clothes, home, gym, work). "
@@ -587,11 +587,12 @@ def translate():
             f"2. Translate that exact meaning naturally into {dst}. "
             f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
             f"No markdown, no backticks, no extra text."
-         )
+        )
+
         odgovor = pozovi_gemini([
             types.Part.from_bytes(data=audio_bytes, mime_type=mime),
             prompt
-            ])
+        ])
 
         raw_text = (odgovor.text or "").strip()
         if raw_text.startswith("```"):

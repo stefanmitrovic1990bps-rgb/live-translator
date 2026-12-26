@@ -201,7 +201,7 @@ HTML_STRANICA = """
 <title>Live Translator</title>
 <style>
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100vh; padding: 16px; }
+  body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; padding: 16px; }
   .top-bar { display: flex; align-items: center; justify-content: space-between; background: #1e293b; padding: 12px 12px; border-radius: 16px; margin-bottom: 16px; gap: 8px; }
   .lang { font-size: 16px; font-weight: 600; flex: 1; text-align: center; background: #0f172a; color: #f8fafc; padding: 10px 8px; border-radius: 10px; border: 1px solid #334155; cursor: pointer; }
   .swap-btn { background: #3b82f6; color: white; border: none; border-radius: 50%; width: 46px; height: 46px; font-size: 20px; cursor: pointer; flex-shrink: 0; }

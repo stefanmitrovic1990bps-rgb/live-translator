@@ -406,6 +406,7 @@ localStorage.setItem("zadnji_dst", dstLang);
   }
 
   function procitaj(tekst, jezik) {
+    if (utisano) return;
     if (!("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(tekst);

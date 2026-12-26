@@ -241,17 +241,17 @@ HTML_STRANICA = """
 
 <div class="chat-box" id="chatBox"></div>
 <div class="status" id="status">Ready. Tap microphone to speak.</div>
-<div style="display:flex; gap:8px; margin-bottom:8px;">
-  <input id="manualTextInput" type="text" placeholder="Upiši tekst za prevod..." style="flex:1; padding:12px 14px; border-radius:20px; border:1px solid #334155; background:#1e293b; color:white; font-size:15px; outline:none;">
-  <button onclick="posaljiTekst()" style="width:44px; height:44px; border-radius:50%; border:none; background:#22c55e; color:#052e16; font-size:18px; font-weight:bold; cursor:pointer;">➤</button>
+<div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+  <button class="icon-btn" id="muteBtn" onclick="toggleMute()" title="Mute/Unmute" style="flex-shrink:0;">🔊</button>
+  <input id="manualTextInput" type="text" placeholder="Upiši tekst za prevod..." style="flex:1; padding:12px 14px; border-radius:20px; border:none; background:#1e293b; color:white; font-size:15px; outline:none;">
+  <button onclick="posaljiTekst()" style="width:44px; height:44px; border-radius:50%; border:none; background:#22c55e; color:#052e16; font-size:18px; flex-shrink:0;">➤</button>
 </div>
-<div class="controls">
-  <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑</button>
+<div class="controls" style="display:flex; align-items:center; gap:8px;">
+  <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑️</button>
   <button class="icon-btn" onclick="podeliAplikaciju()" title="Share app">📤</button>
   <button class="icon-btn" onclick="document.getElementById('cameraInput').click()" title="Translate photo">📷</button>
-  <button class="icon-btn" id="muteBtn" onclick="toggleMute()" title="Mute/Unmute">🔊</button>
   <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="posaljiSliku(this)">
-  <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()">🎤 TALK</button>
+  <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()" style="flex:1;">🎤 TALK</button>
 </div>
 
 <div class="modal" id="langModal">

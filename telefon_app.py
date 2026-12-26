@@ -579,7 +579,7 @@ def translate():
             f"NEVER transcribe in German, English, or any other language — always use {src} (Latin script if Serbian). "
             f"1. Transcribe the exact spoken words as natural, grammatically correct everyday {src}. "
             f"Use context to recognize real verbs and never output nonsense syllables (e.g., if it sounds like 'ooj', 'ouj', or 'o buj', check if the speaker actually said a real verb like 'obuj' or 'izuj' — without forcing nouns like 'patike' unless actually spoken). "
-            f"2. Translate that exact meaning naturally into {dst}. "
+            f"2. Translate that exact meaning naturally into {dst} using ONLY the clean native script of {dst} (never mix Latin or accented characters inside non-Latin words). "
             f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
             f"No markdown, no backticks, no extra text."
         )

@@ -446,26 +446,38 @@ localStorage.setItem("zadnji_dst", dstLang);
       input.value = "";
     }
   }
+let globalStream = null;
+    let autoStopTimer = null;
 
+    async function pripremiMikrofon() {
+        if (!globalStream) {
+            globalStream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true,
+                    channelCount: 1
+                }
+            });
+        }
+        return globalStream;
+    }
+
+    // Automatski budi mikrofon čim se aplikacija otvori
+    window.addEventListener("load", () => {
+        pripremiMikrofon().catch(() => {});
+    });
   async function toggleSnimanje() {
     const btn = document.getElementById("micBtn");
     const status = document.getElementById("status");
 
     if (!snimam) {
       try {
-       const stream = await navigator.mediaDevices.getUserMedia({
-  audio: {
-    echoCancellation: true,
-    noiseSuppression: true,
-    autoGainControl: true,
-    channelCount: 1
-  }
-});
+    const stream = await pripremiMikrofon();
         mediaRecorder = new MediaRecorder(stream);
         audioChunks = [];
         mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
         mediaRecorder.onstop = async () => {
-          stream.getTracks().forEach(t => t.stop());
           const blob = new Blob(audioChunks, { type: "audio/webm" });
           status.innerText = "Translating with Gemini AI...";
           const formData = new FormData();

@@ -573,8 +573,7 @@ def translate():
 
     audio_bytes = audio_file.read()
     mime = audio_file.content_type or "audio/webm"
-
-   try:
+    try:
         prompt = (
             f"Listen carefully to this audio spoken in {src}. "
             f"The speaker is giving short, everyday, practical commands or normal conversation "

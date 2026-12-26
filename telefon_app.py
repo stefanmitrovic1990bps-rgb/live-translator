@@ -192,10 +192,11 @@ def pozovi_gemini(contents):
 
 HTML_STRANICA = """
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no" class="notranslate">
 <head>
 <link rel="manifest" href="/manifest.json">
 <meta charset="UTF-8">
+<meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Live Translator</title>
 <style>

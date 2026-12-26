@@ -453,7 +453,14 @@ localStorage.setItem("zadnji_dst", dstLang);
 
     if (!snimam) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+       const stream = await navigator.mediaDevices.getUserMedia({
+  audio: {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+    channelCount: 1
+  }
+});
         mediaRecorder = new MediaRecorder(stream);
         audioChunks = [];
         mediaRecorder.ondataavailable = e => audioChunks.push(e.data);

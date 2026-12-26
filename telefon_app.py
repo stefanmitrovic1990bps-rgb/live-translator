@@ -575,18 +575,19 @@ def translate():
     mime = audio_file.content_type or "audio/webm"
 
     try:
-        prompt = (
+ prompt = (
             f"Listen carefully to this audio spoken in {src}. "
-            f"The speaker is usually giving short, everyday, practical commands or normal conversation "
-            f"(e.g., about clothes, shoes, tools, gym, work, home, or everyday actions). "
+            f"The speaker is giving short, everyday, practical commands or normal conversation "
+            f"(e.g., about shoes, clothes, home, gym, work). "
             f"1. Transcribe accurately in {src} (use Latin script if Serbian). "
-            f"Use strong common sense to fix unclear sounds into real, everyday phrases in {src} "
-            f"(never invent nonsensical medical, political, or financial words if a normal everyday phrase sounds similar). "
+            f"IMPORTANT FOR SERBIAN: Watch out for short commands like 'obuj patike', 'izuj patike', "
+            f"'obuj čarape', 'izuj čarape', 'skini', 'obuci'. Never transcribe them as nonsensical phrases "
+            f"like 'opel u fabrici', 'oboji patike', 'o buj partike', or 'ooj patike' if the sound resembles "
+            f"a normal everyday command. "
             f"2. Translate that exact meaning naturally into {dst}. "
             f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
             f"No markdown, no backticks, no extra text."
         )
-
         odgovor = pozovi_gemini([
             types.Part.from_bytes(data=audio_bytes, mime_type=mime),
             prompt

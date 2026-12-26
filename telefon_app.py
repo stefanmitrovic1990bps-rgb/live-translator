@@ -412,6 +412,7 @@ localStorage.setItem("zadnji_dst", dstLang);
     const u = new SpeechSynthesisUtterance(tekst);
     u.lang = nadjiKod(jezik);
     u.rate = 1.0;
+    u.volume = 1.0;
     window.speechSynthesis.speak(u);
   }
 

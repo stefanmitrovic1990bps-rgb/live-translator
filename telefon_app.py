@@ -278,11 +278,25 @@ HTML_STRANICA = """
   } catch (e) {}
 
   let srcLang = localStorage.getItem("zadnji_src") || "English";
-let dstLang = localStorage.getItem("zadnji_dst") || "German";
+  let dstLang = localStorage.getItem("zadnji_dst") || "German";
   let aktivnaStrana = "src";
+
+  let autoMode = false;
   let snimam = false;
-  let mediaRecorder;
+  let mediaRecorder = null;
   let audioChunks = [];
+  let globalStream = null;
+  let audioCtx = null;
+  let analyser = null;
+  let vadInterval = null;
+  let spokeInCycle = false;
+  let lastVoiceTime = 0;
+  let cycleStartTime = 0;
+
+  // Podešavanja za pauzu i gašenje (u milisekundama)
+  const SILENCE_TO_TRANSLATE_MS = 4000;   // 4 sekunde pauze -> šalje na prevod
+  const NO_SPEECH_AUTO_OFF_MS = 10000;    // 10 sekundi tišine -> gasi se samo
+  const VOICE_THRESHOLD = 18;             // Prag jačine glasa (veći broj = ignoriše tiši šum)
 
   function nadjiKod(ime) {
     const found = SVI_JEZICI_DEFAULT.find(x => x[0] === ime);
@@ -301,8 +315,8 @@ let dstLang = localStorage.getItem("zadnji_dst") || "German";
   }
 
   function osveziEkran() {
-  localStorage.setItem("zadnji_src", srcLang);
-localStorage.setItem("zadnji_dst", dstLang);
+    localStorage.setItem("zadnji_src", srcLang);
+    localStorage.setItem("zadnji_dst", dstLang);
     document.getElementById("srcLabel").innerText = "🔍 " + srcLang;
     document.getElementById("dstLabel").innerText = "🔍 " + dstLang;
   }
@@ -333,7 +347,7 @@ localStorage.setItem("zadnji_dst", dstLang);
         osveziEkran();
         zatvoriPretragu();
         document.getElementById("chatBox").innerHTML = "";
-        document.getElementById("status").innerText = `${srcLang} → ${dstLang}`;
+        document.getElementById("status").innerText = `${srcLang} ↔ ${dstLang}`;
         await fetch("/reset", { method: "POST" });
       };
       container.appendChild(div);
@@ -352,7 +366,7 @@ localStorage.setItem("zadnji_dst", dstLang);
     dstLang = temp;
     osveziEkran();
     document.getElementById("chatBox").innerHTML = "";
-    document.getElementById("status").innerText = `${srcLang} → ${dstLang}`;
+    document.getElementById("status").innerText = `${srcLang} ↔ ${dstLang}`;
     await fetch("/reset", { method: "POST" });
   }
 
@@ -405,14 +419,20 @@ localStorage.setItem("zadnji_dst", dstLang);
     box.scrollTop = box.scrollHeight;
   }
 
-  function procitaj(tekst, jezik) {
-    if (utisano) return;
-    if (!("speechSynthesis" in window)) return;
+  function procitaj(tekst, jezik, onDone = null) {
+    if (utisano || !("speechSynthesis" in window)) {
+      if (onDone) onDone();
+      return;
+    }
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(tekst);
     u.lang = nadjiKod(jezik);
     u.rate = 1.0;
     u.volume = 1.0;
+    if (onDone) {
+      u.onend = () => onDone();
+      u.onerror = () => onDone();
+    }
     window.speechSynthesis.speak(u);
   }
 
@@ -447,108 +467,213 @@ localStorage.setItem("zadnji_dst", dstLang);
       input.value = "";
     }
   }
-let globalStream = null;
-    let autoStopTimer = null;
 
-    async function pripremiMikrofon() {
-        if (!globalStream) {
-            globalStream = await navigator.mediaDevices.getUserMedia({
-                audio: {
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true,
-                    channelCount: 1
-                }
-            });
+  async function pripremiMikrofon() {
+    if (!globalStream) {
+      globalStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1
         }
-        return globalStream;
+      });
     }
+    if (!audioCtx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioContextClass();
+      const source = audioCtx.createMediaStreamSource(globalStream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+    }
+    if (audioCtx.state === "suspended") {
+      await audioCtx.resume();
+    }
+    return globalStream;
+  }
 
-    // Automatski budi mikrofon čim se aplikacija otvori
-    window.addEventListener("load", () => {
-        pripremiMikrofon().catch(() => {});
-    });
-  async function toggleSnimanje() {
+  function zaustaviVad() {
+    if (vadInterval) {
+      clearInterval(vadInterval);
+      vadInterval = null;
+    }
+  }
+
+  function ugasiSve(poruka = "Stopped.") {
+    autoMode = false;
+    snimam = false;
+    zaustaviVad();
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    if (mediaRecorder && mediaRecorder.state === "recording") {
+      try { mediaRecorder.stop(); } catch (e) {}
+    }
+    const btn = document.getElementById("micBtn");
+    btn.classList.remove("recording");
+    btn.innerText = "🎤 TALK";
+    document.getElementById("status").innerText = poruka;
+  }
+
+  async function pokreniCiklus() {
+    if (!autoMode) return;
     const btn = document.getElementById("micBtn");
     const status = document.getElementById("status");
 
-    if (!snimam) {
-      try {
-    const stream = await pripremiMikrofon();
-        mediaRecorder = new MediaRecorder(stream);
-        audioChunks = [];
-        mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
-        mediaRecorder.onstop = async () => {
-          const blob = new Blob(audioChunks, { type: "audio/webm" });
-          status.innerText = "Translating with Gemini AI...";
-          const formData = new FormData();
-          formData.append("audio", blob, "govor.webm");
-          formData.append("src", srcLang);
-          formData.append("dst", dstLang);
+    try {
+      const stream = await pripremiMikrofon();
+      mediaRecorder = new MediaRecorder(stream);
+      audioChunks = [];
+      spokeInCycle = false;
+      cycleStartTime = Date.now();
+      lastVoiceTime = Date.now();
 
+      mediaRecorder.ondataavailable = e => {
+        if (e.data && e.data.size > 0) audioChunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        zaustaviVad();
+        // Ako je korisnik ručno pritisnuo STOP ili nije ni bilo glasa
+        if (!autoMode || !spokeInCycle || audioChunks.length === 0) {
+          if (autoMode && !spokeInCycle) {
+            ugasiSve("No voice detected for 10s. Stopped.");
+          }
+          return;
+        }
+
+        const blob = new Blob(audioChunks, { type: "audio/webm" });
+        status.innerText = "Translating with Gemini AI...";
+        const formData = new FormData();
+        formData.append("audio", blob, "govor.webm");
+        formData.append("src", srcLang);
+        formData.append("dst", dstLang);
+
+        try {
           const res = await fetch("/translate", { method: "POST", body: formData });
           const data = await res.json();
+          if (!autoMode) return;
+
           if (data.error) {
             status.innerText = "Error: " + data.error;
+            setTimeout(() => { if (autoMode) pokreniCiklus(); }, 1000);
             return;
           }
-          if (!data.original) {
-            status.innerText = "No speech detected. Try again.";
+
+          if (!data.original || !data.translated) {
+            status.innerText = "Listening again...";
+            pokreniCiklus();
             return;
           }
+
+          const targetLang = data.target_lang || dstLang;
           dodajPoruku(data.original, "src");
-          dodajPoruku(data.translated, "dst", dstLang);
-          status.innerText = "Done.";
-          procitaj(data.translated, dstLang);
-        };
-        mediaRecorder.start();
-        snimam = true;
-        btn.classList.add("recording");
-        btn.innerText = "⏹ STOP";
-        status.innerText = `Listening (${srcLang})...`;
-      } catch (err) {
-        status.innerText = "Microphone error: " + err.message;
-      }
-    } else {
-      mediaRecorder.stop();
-      snimam = false;
-      btn.classList.remove("recording");
-      btn.innerText = "🎤 TALK";
+          dodajPoruku(data.translated, "dst", targetLang);
+          status.innerText = "Speaking...";
+
+          // Čim završi izgovaranje prevoda, automatski ponovo pali TALK
+          procitaj(data.translated, targetLang, () => {
+            if (autoMode) {
+              setTimeout(() => { if (autoMode) pokreniCiklus(); }, 250);
+            }
+          });
+        } catch (err) {
+          if (autoMode) {
+            status.innerText = "Network error: " + err.message;
+            setTimeout(() => { if (autoMode) pokreniCiklus(); }, 1200);
+          }
+        }
+      };
+
+      mediaRecorder.start();
+      snimam = true;
+      btn.classList.add("recording");
+      btn.innerText = "⏹ STOP";
+      status.innerText = `Listening (${srcLang} ↔ ${dstLang})...`;
+
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      zaustaviVad();
+      vadInterval = setInterval(() => {
+        if (!autoMode || !snimam) {
+          zaustaviVad();
+          return;
+        }
+        analyser.getByteFrequencyData(dataArray);
+        let sum = 0;
+        for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+        const avg = sum / dataArray.length;
+        const now = Date.now();
+
+        if (avg > VOICE_THRESHOLD) {
+          spokeInCycle = true;
+          lastVoiceTime = now;
+          status.innerText = "Speaking...";
+        } else {
+          if (spokeInCycle) {
+            const silentMs = now - lastVoiceTime;
+            if (silentMs >= SILENCE_TO_TRANSLATE_MS) {
+              snimam = false;
+              zaustaviVad();
+              if (mediaRecorder && mediaRecorder.state === "recording") {
+                mediaRecorder.stop();
+              }
+            }
+          } else {
+            const waitingMs = now - cycleStartTime;
+            if (waitingMs >= NO_SPEECH_AUTO_OFF_MS) {
+              ugasiSve("No voice for 10s. Stopped.");
+            }
+          }
+        }
+      }, 150);
+    } catch (err) {
+      ugasiSve("Microphone error: " + err.message);
     }
   }
+
+  async function toggleSnimanje() {
+    if (!autoMode) {
+      autoMode = true;
+      await pokreniCiklus();
+    } else {
+      ugasiSve("Stopped.");
+    }
+  }
+
   osveziEkran();
+
   async function posaljiTekst() {
-  const input = document.getElementById("manualTextInput");
-  const tekst = input.value.trim();
-  if (!tekst) return;
-  input.value = "";
-  const status = document.getElementById("status");
-  status.innerText = "Translating...";
-  try {
-    const res = await fetch("/translate_text", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: tekst, src: srcLang, dst: dstLang })
-    });
-    const data = await res.json();
-    if (data.error) { status.innerText = "Error: " + data.error; return; }
-    dodajPoruku(tekst, "src");
-    dodajPoruku(data.translated, "dst", dstLang);
-    status.innerText = "Done.";
-    procitaj(data.translated, dstLang);
-  } catch (e) {
-    status.innerText = "Error: " + e.message;
+    const input = document.getElementById("manualTextInput");
+    const tekst = input.value.trim();
+    if (!tekst) return;
+    input.value = "";
+    const status = document.getElementById("status");
+    status.innerText = "Translating...";
+    try {
+      const res = await fetch("/translate_text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: tekst, src: srcLang, dst: dstLang })
+      });
+      const data = await res.json();
+      if (data.error) { status.innerText = "Error: " + data.error; return; }
+      dodajPoruku(tekst, "src");
+      dodajPoruku(data.translated, "dst", dstLang);
+      status.innerText = "Done.";
+      procitaj(data.translated, dstLang);
+    } catch (e) {
+      status.innerText = "Error: " + e.message;
+    }
   }
-}
-let utisano = false;
-function toggleMute() {
-  utisano = !utisano;
-  const btn = document.getElementById("muteBtn");
-  btn.innerText = utisano ? "🔇" : "🔊";
-  if (utisano && window.speechSynthesis) {
-    window.speechSynthesis.cancel();
+
+  let utisano = false;
+  function toggleMute() {
+    utisano = !utisano;
+    const btn = document.getElementById("muteBtn");
+    btn.innerText = utisano ? "🔇" : "🔊";
+    if (utisano && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
   }
-}
 </script>
 </body>
 </html>
@@ -576,12 +701,18 @@ def translate():
     mime = audio_file.content_type or "audio/webm"
     try:
         prompt = (
-          f"Listen carefully to this audio. The spoken language is STRICTLY {src}. "
-            f"NEVER transcribe in German, English, or any other language — always use {src} (Latin script if Serbian). "
-            f"1. Transcribe the exact spoken words as natural, grammatically correct everyday {src}. "
-            f"Use context to recognize real verbs and never output nonsense syllables (e.g., if it sounds like 'ooj', 'ouj', or 'o buj', check if the speaker actually said a real verb like 'obuj' or 'izuj' — without forcing nouns like 'patike' unless actually spoken). KEEP ALL brand names, store names, toy names, product names, and proper nouns verbatim as spoken — never translate, alter, or replace them. "
-            f"2. Translate that exact meaning naturally into {dst} using ONLY the clean native script of {dst} (never mix Latin or accented characters inside non-Latin words). "
-            f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
+            f"Listen very carefully to this audio recording. "
+            f"Only two languages are allowed in this conversation: '{src}' and '{dst}'. "
+            f"1. Detect which of these two languages ({src} or {dst}) the speaker is actually speaking. "
+            f"If the audio contains only background noise, silence, music, or speech in any OTHER language besides {src} and {dst}, "
+            f"return empty strings for all fields. "
+            f"2. Transcribe every spoken word verbatim as natural, grammatically correct everyday speech in the detected language "
+            f"(use Latin script if Serbian). Never invent words or nonsense syllables. KEEP ALL brand names, store names, toy names, "
+            f"product names, and proper nouns verbatim as spoken. "
+            f"3. If the detected language is '{src}', translate naturally into '{dst}' and set target_lang to '{dst}'. "
+            f"If the detected language is '{dst}', translate naturally into '{src}' and set target_lang to '{src}'. "
+            f"Use ONLY the clean native script of the target language. "
+            f"Return ONLY valid JSON with three keys: \"original\", \"translated\", and \"target_lang\". "
             f"No markdown, no backticks, no extra text."
         )
 
@@ -598,8 +729,13 @@ def translate():
         rezultat = json.loads(raw_text)
         novi_tekst = str(rezultat.get("original", "")).strip()
         prevod = str(rezultat.get("translated", "")).strip()
+        target_lang = str(rezultat.get("target_lang", dst)).strip() or dst
 
-        return jsonify({"original": novi_tekst, "translated": prevod})
+        return jsonify({
+            "original": novi_tekst,
+            "translated": prevod,
+            "target_lang": target_lang
+        })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -632,6 +768,7 @@ def translate_image():
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
 @app.route("/translate_text", methods=["POST"])
 def translate_text():
     data = request.get_json() or {}
@@ -647,6 +784,7 @@ def translate_text():
         return jsonify({"translated": (odgovor.text or "").strip()})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)

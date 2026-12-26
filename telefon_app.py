@@ -241,7 +241,10 @@ HTML_STRANICA = """
 
 <div class="chat-box" id="chatBox"></div>
 <div class="status" id="status">Ready. Tap microphone to speak.</div>
-
+<div style="display:flex; gap:8px; margin-bottom:8px;">
+  <input id="manualTextInput" type="text" placeholder="Upiši tekst za prevod..." style="flex:1; padding:12px 14px; border-radius:20px; border:1px solid #334155; background:#1e293b; color:white; font-size:15px; outline:none;">
+  <button onclick="posaljiTekst()" style="width:44px; height:44px; border-radius:50%; border:none; background:#22c55e; color:#052e16; font-size:18px; font-weight:bold; cursor:pointer;">➤</button>
+</div>
 <div class="controls">
   <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑</button>
   <button class="icon-btn" onclick="podeliAplikaciju()" title="Share app">📤</button>
@@ -492,6 +495,29 @@ localStorage.setItem("zadnji_dst", dstLang);
     }
   }
   osveziEkran();
+  async function posaljiTekst() {
+  const input = document.getElementById("manualTextInput");
+  const tekst = input.value.trim();
+  if (!tekst) return;
+  input.value = "";
+  const status = document.getElementById("status");
+  status.innerText = "Translating...";
+  try {
+    const res = await fetch("/translate_text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: tekst, src: srcLang, dst: dstLang })
+    });
+    const data = await res.json();
+    if (data.error) { status.innerText = "Error: " + data.error; return; }
+    dodajPoruku(tekst, "src");
+    dodajPoruku(data.translated, "dst", dstLang);
+    status.innerText = "Done.";
+    procitaj(data.translated, dstLang);
+  } catch (e) {
+    status.innerText = "Error: " + e.message;
+  }
+}
 </script>
 </body>
 </html>
@@ -577,7 +603,21 @@ def translate_image():
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
-
+@app.route("/translate_text", methods=["POST"])
+def translate_text():
+    data = request.get_json() or {}
+    tekst = (data.get("text") or "").strip()
+    src = data.get("src", "English")
+    dst = data.get("dst", "German")
+    if not tekst:
+        return jsonify({"error": "Empty text."}), 400
+    try:
+        odgovor = pozovi_gemini(
+            f"Translate from {src} into {dst} (use Latin script if Serbian). Output ONLY the translation.\n\n{tekst}"
+        )
+        return jsonify({"translated": (odgovor.text or "").strip()})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)

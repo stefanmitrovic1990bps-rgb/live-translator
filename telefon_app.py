@@ -575,11 +575,10 @@ def translate():
     mime = audio_file.content_type or "audio/webm"
     try:
         prompt = (
-            f"Listen carefully to this audio. The spoken language is STRICTLY {src}. "
-            f"NEVER transcribe in German, English, or any other language — always transcribe in {src} "
-            f"(use Latin script if Serbian). "
-            f"1. Transcribe the exact spoken words naturally in {src} (everyday commands, requests, or conversation). "
-            f"Do not force specific example phrases if the audio says something different. "
+          f"Listen carefully to this audio. The spoken language is STRICTLY {src}. "
+            f"NEVER transcribe in German, English, or any other language — always use {src} (Latin script if Serbian). "
+            f"1. Transcribe the exact spoken words as natural, grammatically correct everyday {src}. "
+            f"Use context to recognize real verbs and never output nonsense syllables (e.g., if it sounds like 'ooj', 'ouj', or 'o buj', check if the speaker actually said a real verb like 'obuj' or 'izuj' — without forcing nouns like 'patike' unless actually spoken). "
             f"2. Translate that exact meaning naturally into {dst}. "
             f"Return ONLY valid JSON with two keys: \"original\" and \"translated\". "
             f"No markdown, no backticks, no extra text."

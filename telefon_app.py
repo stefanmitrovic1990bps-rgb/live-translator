@@ -565,7 +565,7 @@ def translate():
     try:
         odgovor_stt = pozovi_gemini([
             types.Part.from_bytes(data=audio_bytes, mime_type=mime),
-            f"Accurately transcribe this spoken audio in {src}. Use Latin script if Serbian. Return ONLY the spoken words, nothing else. If there is no speech, return empty."
+            f"Accurately transcribe this spoken audio in {src}. Use Latin script if Serbian. Use context and common sense in {src} to resolve phonetic ambiguities, fast speech, and short commands into real, logical words (never transcribe nonsense or out-of-context homophones). Return ONLY the spoken words, nothing else."
         ])
         novi_tekst = (odgovor_stt.text or "").strip()
         if not novi_tekst:

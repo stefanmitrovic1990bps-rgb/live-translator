@@ -294,7 +294,7 @@ HTML_STRANICA = """
   let cycleStartTime = 0;
 
   // Podešavanja za pauzu i gašenje (u milisekundama)
-  const SILENCE_TO_TRANSLATE_MS = 4000;   // 4 sekunde pauze -> šalje na prevod
+  const SILENCE_TO_TRANSLATE_MS = 3000;   // 3 sekunde pauze -> šalje na prevod
   const NO_SPEECH_AUTO_OFF_MS = 10000;    // 10 sekundi tišine -> gasi se samo
   const VOICE_THRESHOLD = 18;             // Prag jačine glasa (veći broj = ignoriše tiši šum)
 
@@ -533,8 +533,8 @@ HTML_STRANICA = """
 
       mediaRecorder.onstop = async () => {
         zaustaviVad();
-        // Ako je korisnik ručno pritisnuo STOP ili nije ni bilo glasa
-        if (!autoMode || !spokeInCycle || audioChunks.length === 0) {
+        // Ako nije bilo glasa ili je snimak prazan, samo prekini
+        if (!spokeInCycle || audioChunks.length === 0) {
           if (autoMode && !spokeInCycle) {
             ugasiSve("No voice detected for 10s. Stopped.");
           }
@@ -551,17 +551,20 @@ HTML_STRANICA = """
         try {
           const res = await fetch("/translate", { method: "POST", body: formData });
           const data = await res.json();
-          if (!autoMode) return;
 
           if (data.error) {
             status.innerText = "Error: " + data.error;
-            setTimeout(() => { if (autoMode) pokreniCiklus(); }, 1000);
+            if (autoMode) setTimeout(() => { if (autoMode) pokreniCiklus(); }, 1000);
             return;
           }
 
           if (!data.original || !data.translated) {
-            status.innerText = "Listening again...";
-            pokreniCiklus();
+            if (autoMode) {
+              status.innerText = "Listening again...";
+              pokreniCiklus();
+            } else {
+              status.innerText = "Stopped.";
+            }
             return;
           }
 
@@ -570,15 +573,17 @@ HTML_STRANICA = """
           dodajPoruku(data.translated, "dst", targetLang);
           status.innerText = "Speaking...";
 
-          // Čim završi izgovaranje prevoda, automatski ponovo pali TALK
+          // Čim završi izgovaranje prevoda, automatski ponovo pali TALK (ako nije ručno zaustavljeno)
           procitaj(data.translated, targetLang, () => {
             if (autoMode) {
               setTimeout(() => { if (autoMode) pokreniCiklus(); }, 250);
+            } else {
+              status.innerText = "Done.";
             }
           });
         } catch (err) {
+          status.innerText = "Network error: " + err.message;
           if (autoMode) {
-            status.innerText = "Network error: " + err.message;
             setTimeout(() => { if (autoMode) pokreniCiklus(); }, 1200);
           }
         }
@@ -635,7 +640,23 @@ HTML_STRANICA = """
       autoMode = true;
       await pokreniCiklus();
     } else {
-      ugasiSve("Stopped.");
+      // Ako si već pričao, ručni klik na STOP zaustavlja snimanje i odmah šalje na prevod!
+      const bioJeGlas = spokeInCycle;
+      autoMode = false;
+      snimam = false;
+      zaustaviVad();
+      if (mediaRecorder && mediaRecorder.state === "recording") {
+        try { mediaRecorder.stop(); } catch (e) {}
+      }
+      const btn = document.getElementById("micBtn");
+      btn.classList.remove("recording");
+      btn.innerText = "🎤 TALK";
+      if (!bioJeGlas) {
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
+        document.getElementById("status").innerText = "Stopped.";
+      } else {
+        document.getElementById("status").innerText = "Translating with Gemini AI...";
+      }
     }
   }
 

@@ -15,7 +15,7 @@ API_KEY = os.environ.get("GEMINI_API_KEY")
 client = genai.Client(api_key=API_KEY, http_options={"api_version": "v1alpha"})
 
 # Najbrži i najprecizniji model za razgovor i prevod uživo (Live API)
-LIVE_MODEL = "gemini-2.0-flash-exp"
+LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-09-2025"
 
 HTML_STRANICA = """<!DOCTYPE html>
 <html lang="sr">

@@ -328,7 +328,7 @@ HTML_STRANICA = """
   let utisano = false;
 
   // Podešavanje fiksne pauze od 1.5 sekunde (1500 ms)
-  const SILENCE_TO_TRANSLATE_MS = 1500;
+  const SILENCE_TO_TRANSLATE_MS = 1000;
 
   // Web Speech API (Google SpeechRecognition)
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;

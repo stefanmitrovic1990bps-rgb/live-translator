@@ -745,6 +745,8 @@ def translate():
             f"If the detected language is '{dst}', translate accurately and naturally into '{src}' with perfect native grammar and exact meaning. "
             f"Use ONLY the clean native script of the target language. "
             f"Never invent words, never skip words, and keep the exact intended meaning. "
+            f"Never mix scripts or letters between '{src}' and '{dst}'. "
+            f"Translate every word with its exact literal meaning, never replacing specific nouns with broader or different categories. "
             f"Return ONLY valid JSON with three keys: \"original\", \"translated\", and \"target_lang\". "
             f"No markdown, no backticks, no extra text."
     )

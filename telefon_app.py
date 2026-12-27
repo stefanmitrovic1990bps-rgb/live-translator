@@ -667,7 +667,6 @@ HTML_STRANICA = """
     }
 
     ugasiSve("Starting microphone...");
-    await aktivirajFilterBuke();
 
     finalTranscript = "";
     interimTranscript = "";

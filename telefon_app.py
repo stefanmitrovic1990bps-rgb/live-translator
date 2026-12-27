@@ -297,7 +297,7 @@ HTML_STRANICA = """
 <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
   <button class="icon-btn" id="muteBtn" onclick="toggleMute()" title="Mute/Unmute" style="flex-shrink:0;">🔊</button>
   <input id="volSlider" type="range" min="0" max="1" step="0.1" value="1" oninput="promeniJacinu(this.value)" title="Volume" style="width:68px; accent-color:#22c55e; flex-shrink:0;">
-  <input id="manualTextInput" type="text" placeholder="Upiši tekst za prevod..." onkeydown="if(event.key==='Enter') posaljiTekst()" style="flex:1; padding:12px 14px; border-radius:20px; border:none; background:#1e293b; color:white; font-size:15px; outline:none;">
+  <input id="manualTextInput" type="text" placeholder="Type text to translate..." onkeydown="if(event.key==='Enter') posaljiTekst()" style="flex:1; padding:12px 14px; border-radius:20px; border:none; background:#1e293b; color:white; font-size:15px; outline:none;">
   <button onclick="posaljiTekst()" style="width:44px; height:44px; border-radius:50%; border:none; background:#22c55e; color:#052e16; font-size:18px; flex-shrink:0;">➤</button>
 </div>
 

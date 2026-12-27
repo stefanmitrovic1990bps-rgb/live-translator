@@ -848,7 +848,7 @@ def translate_text():
         return jsonify({"error": "Empty text."}), 400
     try:
         odgovor = pozovi_gemini(
-            f"You are an expert human translator. Silently fix any minor typos, missing letters, or slang in the source text and translate the exact natural meaning from {src} into {dst} (use Latin script if Serbian). Output ONLY the final translation.\n\n{tekst}"
+            f"You are an expert human translator. Silently fix any minor typos or speech-recognition errors, then translate the following text from {src} to natural, fluent {dst}. Always write the translation strictly in the native script of {dst} (e.g., Devanagari for Hindi, Cyrillic for Russian, Arabic script for Arabic). Never use Latin transliteration/romanization. Output ONLY the translation.\n\n{tekst}"
         )
         return jsonify({"translated": (odgovor.text or "").strip()})
     except Exception as e:

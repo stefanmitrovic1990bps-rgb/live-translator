@@ -685,17 +685,13 @@ HTML_STRANICA = """
       };
 
       recognition.onresult = (event) => {
-        let privremeni = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const transkript = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
-            finalTranscript += transkript + " ";
-          } else {
-            privremeni += transkript;
-          }
+let ceoTekst = "";
+        for (let i = 0; i < event.results.length; i++) {
+          ceoTekst += event.results[i][0].transcript + " ";
         }
-        interimTranscript = privremeni;
-        const ceoTekst = (finalTranscript + interimTranscript).trim();
+        ceoTekst = ceoTekst.trim();
+        finalTranscript = ceoTekst;
+        interimTranscript = "";
         azurirajLivePreview(ceoTekst);
 
         // Resetuj fiksni tajmer od 1.5s kad god se čuje nova reč

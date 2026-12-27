@@ -249,7 +249,7 @@ HTML_STRANICA = """
   <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑️</button>
   <button class="icon-btn" onclick="podeliAplikaciju()" title="Share app">📤</button>
   <button class="icon-btn" onclick="document.getElementById('cameraInput').click()" title="Translate photo">📷</button>
-  <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="posaljiSliku(this)">
+  <input type="file" id="cameraInput" accept="image/*" style="display:none" onchange="posaljiSliku(this)">
   <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()" style="flex:1;">🎤 TALK</button>
 </div>
 

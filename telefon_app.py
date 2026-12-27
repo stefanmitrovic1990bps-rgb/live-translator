@@ -828,9 +828,11 @@ def translate_image():
         if not tekst:
             return jsonify({"original": "", "translated": ""})
 
-        odgovor_prevod = pozovi_gemini(
-            f"Translate the following text into natural, fluent {dst}. Always write the translation strictly in the native script of {dst} (e.g., Devanagari for Hindi, Cyrillic for Russian, Arabic script for Arabic). Never use Latin transliteration/romanization. "
-            f"Output ONLY the translation.\n\n{tekst}"
+       odgovor_prevod = pozovi_gemini(
+            f"Translate the following text into natural, fluent {dst}. "
+            f"CRITICAL SCRIPT RULE: Write 100% of the translation ONLY in the native script of {dst} (for Hindi, use ONLY Devanagari characters: अ-ह; ZERO Latin transliteration/Hinglish allowed). "
+            f"Output ONLY the translation.\n\n{tekst}\n\n"
+            f"REMINDER: Respond strictly in the native script of {dst} (no Latin letters except acronyms like DJIA/numbers)."
         )
         prevod = (odgovor_prevod.text or "").strip()
         return jsonify({"original": tekst, "translated": prevod})

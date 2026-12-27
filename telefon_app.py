@@ -32,7 +32,6 @@ def manifest():
 istorija_izvor = []
 
 # Format: (Engleski naziv, BCP-47 kod, Maternji naziv, Dodatne ključne reči za pretragu)
-# Svi tvoji postojeći jezici su sačuvani + dodate 3 varijante engleskog (UK, US, AU)
 LANGUAGES = [
     ("English (UK)", "en-GB", "British English", "engleski britanski uk united kingdom england britain"),
     ("English (US)", "en-US", "American English", "engleski americki us usa united states america"),
@@ -205,7 +204,7 @@ HTML_STRANICA = """
   body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; padding: 14px; }
 
   /* Dva velika kvadratna dugmeta: levo zeleno, desno plavo */
-  .top-bar { display: flex; align-items: stretch; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .top-bar { display: flex; align-items: stretch; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
   .lang {
     flex: 1;
     min-height: 78px;
@@ -228,6 +227,25 @@ HTML_STRANICA = """
   .lang-en { font-size: 16px; font-weight: 700; line-height: 1.2; }
   .lang-native { font-size: 13px; font-weight: 400; opacity: 0.9; margin-top: 3px; }
   .lang-hint { font-size: 11px; opacity: 0.75; margin-top: 4px; }
+
+  /* Dugačko dugme za okretanje/zamenu jezika ispod oba polja */
+  .swap-bar-btn {
+    width: 100%;
+    height: 40px;
+    margin-bottom: 12px;
+    border-radius: 12px;
+    border: 1px solid #475569;
+    background: #1e293b;
+    color: #e2e8f0;
+    font-size: 20px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s, transform 0.1s;
+  }
+  .swap-bar-btn:active { background: #334155; transform: scale(0.98); }
 
   .chat-box { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; }
   .bubble { padding: 13px 15px; border-radius: 16px; line-height: 1.4; font-size: 17px; word-break: break-word; }
@@ -272,6 +290,7 @@ HTML_STRANICA = """
     <span class="lang-hint">🔍 Change language</span>
   </button>
 </div>
+<button class="swap-bar-btn" onclick="zameniJezike()" title="Swap languages">⇄</button>
 
 <div class="chat-box" id="chatBox"></div>
 <div class="status" id="status">Ready. Tap TALK to speak.</div>
@@ -304,11 +323,9 @@ HTML_STRANICA = """
 </div>
 
 <script>
-  // Format svakog elementa: [Engleski naziv, BCP-47 kod, Maternji naziv, Ključne reči]
   const SVI_JEZICI_DEFAULT = {{ languages | tojson }};
   let listaJezika = [...SVI_JEZICI_DEFAULT];
 
-  // Učitaj sačuvani redosled jezika (poslednji korišćen ide na 1. mesto)
   try {
     const saved = JSON.parse(localStorage.getItem("redosled_jezika") || "null");
     if (Array.isArray(saved) && saved.length > 0) {
@@ -327,10 +344,8 @@ HTML_STRANICA = """
   let aktivnaStrana = "src";
   let utisano = false;
 
-  // Podešavanje fiksne pauze od 1.5 sekunde (1500 ms)
   const SILENCE_TO_TRANSLATE_MS = 1000;
 
-  // Web Speech API (Google SpeechRecognition)
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
   let snimam = false;
@@ -372,6 +387,14 @@ HTML_STRANICA = """
     document.getElementById("dstNat").innerText = "(" + d[2] + ")";
   }
 
+  function zameniJezike() {
+    const temp = srcLang;
+    srcLang = dstLang;
+    dstLang = temp;
+    osveziEkran();
+    document.getElementById("status").innerText = `${srcLang} ↔ ${dstLang}`;
+  }
+
   function otvoriPretragu(strana) {
     aktivnaStrana = strana;
     document.getElementById("searchInput").value = "";
@@ -409,7 +432,6 @@ HTML_STRANICA = """
     });
   }
 
-  // Pametna pretraga: pretražuje engleski naziv, maternji naziv i dodatne ključne reči
   function filtrirajJezike() {
     const upit = document.getElementById("searchInput").value.trim().toLowerCase();
     if (!upit) {
@@ -429,7 +451,6 @@ HTML_STRANICA = """
     await fetch("/reset", { method: "POST" });
   }
 
-  // Deljenje aplikacije
   async function podeliAplikaciju() {
     const shareData = {
       title: "Live Translator AI",
@@ -450,7 +471,6 @@ HTML_STRANICA = """
     }
   }
 
-  // Brzi ispravak jedne reči: klik na izvorni oblačić omogućava izmenu i ponovni prevod
   function dodajPoruku(tekst, klasa, jezik = null, izvornaRef = null) {
     const div = document.createElement("div");
     div.className = "bubble " + klasa;
@@ -475,7 +495,6 @@ HTML_STRANICA = """
       };
     }
 
-    // Dugme za ponovno slušanje ispod svakog prevoda
     if (klasa === "dst" && jezik) {
       const btn = document.createElement("button");
       btn.className = "speak-btn";
@@ -511,7 +530,6 @@ HTML_STRANICA = """
     }
   }
 
-  // Maksimalno potiskivanje buke preko hardverskih filtera mikrofona
   async function aktivirajFilterBuke() {
     if (!noiseStream && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       try {
@@ -523,9 +541,7 @@ HTML_STRANICA = """
             channelCount: 1
           }
         });
-      } catch (e) {
-        // Ako pretraživač ne dozvoli paralelan stream, SpeechRecognition nastavlja sam
-      }
+      } catch (e) {}
     }
   }
 
@@ -632,7 +648,7 @@ HTML_STRANICA = """
     ukloniLivePreview();
 
     if (recognition) {
-     try { recognition.onresult = null; recognition.onend = null; recognition.stop(); } catch (e) {}
+      try { recognition.onresult = null; recognition.onend = null; recognition.stop(); } catch (e) {}
       recognition = null;
     }
     oslobodiFilterBuke();
@@ -685,12 +701,11 @@ HTML_STRANICA = """
       };
 
       recognition.onresult = (event) => {
-let ceoTekst = event.results[event.results.length - 1][0].transcript.trim();
+        let ceoTekst = event.results[event.results.length - 1][0].transcript.trim();
         finalTranscript = ceoTekst;
         interimTranscript = "";
         azurirajLivePreview(ceoTekst);
 
-        // Resetuj fiksni tajmer od 1.5s kad god se čuje nova reč
         if (ceoTekst) {
           ocistiTajmer();
           document.getElementById("status").innerText = "Listening...";
@@ -709,7 +724,6 @@ let ceoTekst = event.results[event.results.length - 1][0].transcript.trim();
 
       recognition.onend = () => {
         if (snimam) {
-          // Ako korisnik još priča a Android sam zatvori sesiju, odmah prevedi ono što imamo
           zavrsiIZapocniPrevod();
         }
       };
@@ -724,12 +738,10 @@ let ceoTekst = event.results[event.results.length - 1][0].transcript.trim();
     if (!snimam) {
       await pokreniSlusanje();
     } else {
-      // Ručni klik na crveno STOP dugme: odmah prekida slušanje, prevodi, čita naglas i vraća dugme u zeleno TALK
       await zavrsiIZapocniPrevod();
     }
   }
 
-  // Automatsko resetovanje mikrofona kad izađeš iz aplikacije pa se vratiš
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       ugasiSve("Paused (app in background).");
@@ -742,7 +754,6 @@ let ceoTekst = event.results[event.results.length - 1][0].transcript.trim();
     ugasiSve("Paused.");
   });
 
-  // Slanje slike za prevod teksta (Kamera / Galerija - nepromenjeno)
   async function posaljiSliku(input) {
     if (!input.files || !input.files[0]) return;
     const file = input.files[0];
@@ -774,7 +785,6 @@ let ceoTekst = event.results[event.results.length - 1][0].transcript.trim();
     }
   }
 
-  // Ručno kucanje teksta (nepromenjeno)
   async function posaljiTekst() {
     const input = document.getElementById("manualTextInput");
     const tekst = input.value.trim();
@@ -783,7 +793,6 @@ let ceoTekst = event.results[event.results.length - 1][0].transcript.trim();
     await prevediIProcitaj(tekst, srcLang, dstLang, true);
   }
 
-  // Mute / Unmute zvučnika (nepromenjeno)
   function toggleMute() {
     utisano = !utisano;
     const btn = document.getElementById("muteBtn");
@@ -850,7 +859,7 @@ def translate_text():
         return jsonify({"error": "Empty text."}), 400
     try:
         odgovor = pozovi_gemini(
-           f"You are an expert human translator. Silently fix any minor typos, speech-recognition errors, or accidental mid-sentence capitalization (do NOT treat capitalized common nouns like 'Đak' as proper names—translate their actual meaning). Translate the following text from {src} to natural, fluent {dst}. Always write the translation strictly in the native script of {dst} (e.g., Devanagari for Hindi, Cyrillic for Russian, Arabic script for Arabic). Never use Latin transliteration/romanization. Output ONLY the translation.\n\n{tekst}"
+            f"You are an expert human translator. Silently fix any minor typos, speech-recognition errors, or accidental mid-sentence capitalization (do NOT treat capitalized common nouns like 'Đak' as proper names—translate their actual meaning). Translate the following text from {src} to natural, fluent {dst}. Always write the translation strictly in the native script of {dst} (e.g., Devanagari for Hindi, Cyrillic for Russian, Arabic script for Arabic). Never use Latin transliteration/romanization. Output ONLY the translation.\n\n{tekst}"
         )
         return jsonify({"translated": (odgovor.text or "").strip()})
     except Exception as e:

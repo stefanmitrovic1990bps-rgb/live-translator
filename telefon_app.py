@@ -633,7 +633,19 @@ HTML_STRANICA = """
       ugasiSve("Microphone error: " + err.message);
     }
   }
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+        if (autoMode || snimanjeUToku || (typeof sninam !== "undefined" && sninam) || (typeof snimam !== "undefined" && snimam)) {
+            ugasiSve("Paused (app in background).");
+        }
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+});
 
+window.addEventListener("pagehide", () => {
+    ugasiSve("Paused.");
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+});
   async function toggleSnimanje() {
     if (!autoMode) {
       autoMode = true;

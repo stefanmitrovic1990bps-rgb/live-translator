@@ -235,7 +235,6 @@ HTML_STRANICA = """
 
 <div class="top-bar">
   <button class="lang" id="srcLabel" onclick="otvoriPretragu('src')">🔍 English</button>
-  <button class="swap-btn" onclick="zameniJezike()">⇄</button>
   <button class="lang" id="dstLabel" onclick="otvoriPretragu('dst')">🔍 German</button>
 </div>
 

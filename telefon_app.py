@@ -507,6 +507,10 @@ HTML_STRANICA = """
     if (mediaRecorder && mediaRecorder.state === "recording") {
       try { mediaRecorder.stop(); } catch (e) {}
     }
+    if (mediaRecorder && mediaRecorder.stream) {
+            mediaRecorder.stream.getTracks().forEach(t => t.stop());
+            mediaRecorder = null;
+        }
     const btn = document.getElementById("micBtn");
     btn.classList.remove("recording");
     btn.innerText = "🎤 TALK";

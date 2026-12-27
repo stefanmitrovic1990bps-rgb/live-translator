@@ -676,7 +676,7 @@ HTML_STRANICA = """
     try {
       recognition = new SpeechRecognition();
       recognition.lang = nadjiKod(srcLang);
-      recognition.continuous = true;
+      recognition.continuous = false;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
 
@@ -685,11 +685,7 @@ HTML_STRANICA = """
       };
 
       recognition.onresult = (event) => {
-let ceoTekst = "";
-        for (let i = 0; i < event.results.length; i++) {
-          ceoTekst += event.results[i][0].transcript + " ";
-        }
-        ceoTekst = ceoTekst.trim();
+let ceoTekst = event.results[event.results.length - 1][0].transcript.trim();
         finalTranscript = ceoTekst;
         interimTranscript = "";
         azurirajLivePreview(ceoTekst);

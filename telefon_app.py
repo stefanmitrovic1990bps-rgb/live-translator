@@ -729,13 +729,14 @@ def translate():
             f"2. Transcribe every spoken word verbatim as natural, grammatically correct everyday speech in the detected language "
             f"(use Latin script if Serbian). Never invent words or nonsense syllables. KEEP ALL brand names, store names, toy names, "
             f"product names, and proper nouns verbatim as spoken. "
-            f"3. If the detected language is '{src}', translate naturally into '{dst}' and set target_lang to '{dst}'. "
-            f"If the detected language is '{dst}', translate naturally into '{src}' and set target_lang to '{src}'. "
+            f"3. If the detected language is '{src}', translate accurately and naturally into '{dst}' with perfect native grammar and exact meaning. "
+            f"If the detected language is '{dst}', translate accurately and naturally into '{src}' with perfect native grammar and exact meaning. "
             f"Use ONLY the clean native script of the target language. "
+            f"Never invent words, never skip words, and keep the exact intended meaning. "
             f"Return ONLY valid JSON with three keys: \"original\", \"translated\", and \"target_lang\". "
             f"No markdown, no backticks, no extra text."
-        )
-
+    )
+         
         odgovor = pozovi_gemini([
             types.Part.from_bytes(data=audio_bytes, mime_type=mime),
             prompt

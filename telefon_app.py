@@ -290,13 +290,13 @@ HTML_STRANICA = """
     <span class="lang-hint">🔍 Change language</span>
   </button>
 </div>
-<button class="swap-bar-btn" onclick="zameniJezike()" title="Swap languages">⇄</button>
 
 <div class="chat-box" id="chatBox"></div>
 <div class="status" id="status">Ready. Tap TALK to speak.</div>
-
+<button class="swap-bar-btn" onclick="zameniJezike()" title="Swap languages">⇄</button>
 <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
   <button class="icon-btn" id="muteBtn" onclick="toggleMute()" title="Mute/Unmute" style="flex-shrink:0;">🔊</button>
+  <input id="volSlider" type="range" min="0" max="1" step="0.1" value="1" oninput="promeniJacinu(this.value)" title="Volume" style="width:68px; accent-color:#22c55e; flex-shrink:0;">
   <input id="manualTextInput" type="text" placeholder="Upiši tekst za prevod..." onkeydown="if(event.key==='Enter') posaljiTekst()" style="flex:1; padding:12px 14px; border-radius:20px; border:none; background:#1e293b; color:white; font-size:15px; outline:none;">
   <button onclick="posaljiTekst()" style="width:44px; height:44px; border-radius:50%; border:none; background:#22c55e; color:#052e16; font-size:18px; flex-shrink:0;">➤</button>
 </div>
@@ -343,7 +343,7 @@ HTML_STRANICA = """
 
   let aktivnaStrana = "src";
   let utisano = false;
-
+  let jacinaZvuka = 1.0;
   const SILENCE_TO_TRANSLATE_MS = 1000;
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -519,7 +519,7 @@ HTML_STRANICA = """
       const u = new SpeechSynthesisUtterance(tekst);
       u.lang = nadjiKod(jezik);
       u.rate = 1.0;
-      u.volume = 1.0;
+      u.volume = jacinaZvuka;
       if (onDone) {
         u.onend = () => onDone();
         u.onerror = () => onDone();
@@ -801,7 +801,21 @@ HTML_STRANICA = """
       window.speechSynthesis.cancel();
     }
   }
-
+function promeniJacinu(vrednost) {
+  jacinaZvuka = parseFloat(vrednost);
+  utisano = (jacinaZvuka === 0);
+  document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊";
+  document.getElementById("status").innerText = utisano
+    ? "Muted"
+    : `Volume: ${Math.round(jacinaZvuka * 100)}% (use phone + for Media)`;
+  if (!utisano && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance("Test");
+    u.lang = "en-US";
+    u.volume = jacinaZvuka;
+    window.speechSynthesis.speak(u);
+  }
+}
   osveziEkran();
 </script>
 </body>

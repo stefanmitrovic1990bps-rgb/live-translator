@@ -635,15 +635,18 @@ HTML_STRANICA = """
   }
 document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-        if (autoMode || snimanjeUToku || (typeof sninam !== "undefined" && sninam) || (typeof snimam !== "undefined" && snimam)) {
-            ugasiSve("Paused (app in background).");
-        }
+        try { ugasiSve("Paused (app in background)."); } catch (e) {}
         try { window.speechSynthesis.cancel(); } catch (e) {}
     }
 });
 
 window.addEventListener("pagehide", () => {
-    ugasiSve("Paused.");
+    try { ugasiSve("Paused."); } catch (e) {}
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+});
+
+window.addEventListener("blur", () => {
+    try { ugasiSve("Paused."); } catch (e) {}
     try { window.speechSynthesis.cancel(); } catch (e) {}
 });
   async function toggleSnimanje() {

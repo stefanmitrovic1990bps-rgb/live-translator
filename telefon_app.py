@@ -248,8 +248,13 @@ HTML_STRANICA = """
 <div class="controls" style="display:flex; align-items:center; gap:8px;">
   <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑️</button>
   <button class="icon-btn" onclick="podeliAplikaciju()" title="Share app">📤</button>
-  <button class="icon-btn" onclick="document.getElementById('cameraInput').click()" title="Translate photo">📷</button>
-  <input type="file" id="cameraInput" accept="image/*" style="display:none" onchange="posaljiSliku(this)">
+  <button class="icon-btn" onclick="document.getElementById('imgMenu').style.display='flex'" title="Camera or Gallery">📷</button>
+  <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="posaljiSliku(this); document.getElementById('imgMenu').style.display='none';">
+  <input type="file" id="galleryInput" accept="image/*" style="display:none" onchange="posaljiSliku(this); document.getElementById('imgMenu').style.display='none';">
+  <div id="imgMenu" onclick="this.style.display='none'" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:9999; align-items:center; justify-content:center; gap:15px;">
+    <button onclick="event.stopPropagation(); document.getElementById('cameraInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#16a34a; color:white;">📷 Kamera</button>
+    <button onclick="event.stopPropagation(); document.getElementById('galleryInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#2563eb; color:white;">🖼️ Galerija</button>
+</div>
   <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()" style="flex:1;">🎤 TALK</button>
 </div>
 

@@ -632,7 +632,7 @@ HTML_STRANICA = """
     ukloniLivePreview();
 
     if (recognition) {
-      try { recognition.onend = null; recognition.stop(); } catch (e) {}
+     try { recognition.onresult = null; recognition.onend = null; recognition.stop(); } catch (e) {}
       recognition = null;
     }
     oslobodiFilterBuke();

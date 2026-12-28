@@ -59,20 +59,19 @@ def _init_trial_db():
 _init_trial_db()
 
 def _client_ip() -> str:
-    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
     return xff or (request.remote_addr or "unknown")
 
 def _hash_trial_key(raw_id: str) -> str:
     msg = f"{TRIAL_SALT}:{raw_id}".encode("utf-8")
     return hashlib.sha256(msg).hexdigest()
 
-def _get_trial_client_id(token: str) -> str:
-    # Kombinuje heš instalacionog/uređajnog ID-ja (ako postoji) i kratkotrajni token
-    install_id = (request.headers.get("X-Install-Id") or "").strip()[:128]
-    if install_id:
-        return _hash_trial_key(f"inst:{install_id}")
-    tok_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
-    return _hash_trial_key(f"tok:{tok_hash}")
+def _get_trial_client_id(token: str) -> str | None:
+    # Zahteva validan X-Install-Id (bez fallbacka na novi token)
+    install_id = (request.headers.get("X-Install-Id") or "").strip()
+    if len(install_id) < 16 or len(install_id) > 128:
+        return None
+    return _hash_trial_key(f"inst:{install_id}")
 
 def _check_and_consume_trial(client_hash: str, add_seconds: int) -> tuple[bool, int]:
     now = int(time.time())
@@ -104,7 +103,31 @@ def _check_and_consume_trial(client_hash: str, add_seconds: int) -> tuple[bool, 
     finally:
         conn.close()
 
-def _read_remaining_trial(client_hash: str) -> int:
+def _refund_trial(client_hash: str, refund_seconds: int):
+    if not client_hash or refund_seconds <= 0:
+        return
+    now = int(time.time())
+    conn = sqlite3.connect(TRIAL_DB_PATH)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        row = cur.execute(
+            "SELECT used_seconds FROM trial_quotas WHERE id_hash = ?",
+            (client_hash,)
+        ).fetchone()
+        if row:
+            new_used = max(0, int(row[0]) - refund_seconds)
+            cur.execute(
+                "UPDATE trial_quotas SET used_seconds = ?, updated_at = ? WHERE id_hash = ?",
+                (new_used, now, client_hash)
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+def _read_remaining_trial(client_hash: str | None) -> int:
+    if not client_hash:
+        return 0
     conn = sqlite3.connect(TRIAL_DB_PATH)
     try:
         row = conn.execute(
@@ -143,15 +166,20 @@ def _verify_session_token(token: str) -> bool:
         return False
     return hmac.compare_digest(expected_sig, provided_sig)
 
-def _check_rate_limit(bucket: deque, limit: int, now: float) -> bool:
+def _check_rate_limit(store: dict, key: str, limit: int, now: float) -> bool:
+    bucket = store[key]
     while bucket and (now - bucket[0]) > RATE_LIMIT_WINDOW_SEC:
         bucket.popleft()
     if len(bucket) >= limit:
         return False
     bucket.append(now)
+    if len(store) > 5000:
+        stale = [k for k, dq in store.items() if not dq or (now - dq[-1]) > RATE_LIMIT_WINDOW_SEC]
+        for k in stale[:1000]:
+            store.pop(k, None)
     return True
 
-def _guard_api_request(cost_seconds: int):
+def _guard_api_request(cost_seconds: int, consume_quota: bool = True):
     # Provera X-Requested-With i Origin/Referer (osnovna anti-script/CSRF zaštita)
     if request.headers.get("X-Requested-With") != "LiveTranslatorApp":
         return None, (jsonify({"error": "Unauthorized client."}), 401)
@@ -165,23 +193,27 @@ def _guard_api_request(cost_seconds: int):
     if not _verify_session_token(token):
         return None, (jsonify({"error": "Invalid or expired session token."}), 401)
 
+    client_hash = _get_trial_client_id(token)
+    if not client_hash:
+        return None, (jsonify({"error": "Missing device identifier."}), 400)
+
     now = time.monotonic()
     ip = _client_ip()
     token_key = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
 
-    if not _check_rate_limit(_ip_hits[ip], MAX_REQ_PER_IP_PER_MIN, now):
+    if not _check_rate_limit(_ip_hits, ip, MAX_REQ_PER_IP_PER_MIN, now):
         return None, (jsonify({"error": "Rate limit exceeded (IP)."}), 429)
-    if not _check_rate_limit(_token_hits[token_key], MAX_REQ_PER_TOKEN_PER_MIN, now):
+    if not _check_rate_limit(_token_hits, token_key, MAX_REQ_PER_TOKEN_PER_MIN, now):
         return None, (jsonify({"error": "Rate limit exceeded (session)."}), 429)
 
-    client_hash = _get_trial_client_id(token)
-    allowed, remaining = _check_and_consume_trial(client_hash, cost_seconds)
-    if not allowed:
-        return None, (jsonify({
-            "error": "Free trial minutes exhausted.",
-            "code": "TRIAL_EXHAUSTED",
-            "remaining_seconds": remaining
-        }), 402)
+    if consume_quota:
+        allowed, remaining = _check_and_consume_trial(client_hash, cost_seconds)
+        if not allowed:
+            return None, (jsonify({
+                "error": "Free trial minutes exhausted.",
+                "code": "TRIAL_EXHAUSTED",
+                "remaining_seconds": remaining
+            }), 402)
 
     return client_hash, None
 
@@ -195,7 +227,7 @@ def _add_security_headers(response):
     if response.mimetype == "text/html":
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "img-src 'self' data: blob: https://cdn-icons-png.flaticon.com; "
+            "img-src 'self' data: blob:; "
             "style-src 'self' 'unsafe-inline'; "
             "script-src 'self' 'unsafe-inline'; "
             "connect-src 'self'; "
@@ -218,9 +250,9 @@ def manifest():
         "theme_color": "#0b0f19",
         "icons": [
             {
-                "src": "https://cdn-icons-png.flaticon.com/512/3898/3898082.png",
+                "src": "/avatar_girl.jpg",
                 "sizes": "512x512",
-                "type": "image/png"
+                "type": "image/jpeg"
             }
         ]
     })
@@ -231,7 +263,7 @@ def session_token():
         return jsonify({"error": "Unauthorized."}), 401
     now = time.monotonic()
     ip = _client_ip()
-    if not _check_rate_limit(_ip_hits["tok_" + ip], 30, now):
+    if not _check_rate_limit(_ip_hits, "tok_" + ip, 30, now):
         return jsonify({"error": "Too many token requests."}), 429
     tok = _issue_session_token()
     client_hash = _get_trial_client_id(tok)
@@ -1046,7 +1078,7 @@ HTML_STRANICA = """
     document.getElementById("chatBox").innerHTML = "";
     document.getElementById("status").innerText = "Cleared.";
     setAvatarSpeaking(false);
-    await fetch("/reset", { method: "POST", cache: "no-store" });
+    await guardedFetch("/reset", { method: "POST" });
   }
 
   async function podeliAplikaciju() {
@@ -1450,6 +1482,9 @@ def index():
 
 @app.route("/reset", methods=["POST"])
 def reset():
+    _, guard_err = _guard_api_request(0, consume_quota=False)
+    if guard_err:
+        return guard_err
     return jsonify({"ok": True})
 
 @app.route("/translate_image", methods=["POST"])
@@ -1462,16 +1497,20 @@ def translate_image():
     dst = (request.form.get("dst") or "German")[:60]
 
     if not image_file:
+        _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
         return jsonify({"error": "No image file."}), 400
 
     mime = (image_file.mimetype or image_file.content_type or "image/jpeg").lower()
     if mime not in ALLOWED_IMAGE_MIMES:
+        _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
         return jsonify({"error": "Unsupported image type."}), 400
 
     image_bytes = image_file.read(MAX_IMAGE_BYTES + 1)
     if not image_bytes:
+        _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
         return jsonify({"error": "Empty image file."}), 400
     if len(image_bytes) > MAX_IMAGE_BYTES:
+        _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
         return jsonify({"error": "Image too large (max 4MB)."}), 413
 
     try:
@@ -1496,8 +1535,10 @@ def translate_image():
             "remaining_seconds": _read_remaining_trial(client_hash)
         })
 
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
+        app.logger.exception("Image translation failed")
+        return jsonify({"error": "Translation service temporarily unavailable."}), 500
 
 @app.route("/translate_text", methods=["POST"])
 def translate_text():
@@ -1510,8 +1551,10 @@ def translate_text():
     src = (data.get("src") or "English (UK)")[:60]
     dst = (data.get("dst") or "German")[:60]
     if not tekst:
+        _refund_trial(client_hash, EST_SEC_PER_TEXT_REQ)
         return jsonify({"error": "Empty text."}), 400
     if len(tekst) > MAX_TEXT_CHARS:
+        _refund_trial(client_hash, EST_SEC_PER_TEXT_REQ)
         return jsonify({"error": "Text too long."}), 413
     try:
         odgovor = pozovi_gemini(
@@ -1521,8 +1564,10 @@ def translate_text():
             "translated": (odgovor.text or "").strip(),
             "remaining_seconds": _read_remaining_trial(client_hash)
         })
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        _refund_trial(client_hash, EST_SEC_PER_TEXT_REQ)
+        app.logger.exception("Text translation failed")
+        return jsonify({"error": "Translation service temporarily unavailable."}), 500
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))

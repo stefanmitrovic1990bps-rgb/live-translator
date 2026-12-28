@@ -674,6 +674,17 @@ HTML_STRANICA = """
 <script>
   const SVI_JEZICI_DEFAULT = {{ languages | tojson }};
   let listaJezika = [...SVI_JEZICI_DEFAULT];
+
+  try {
+    const saved = JSON.parse(localStorage.getItem("redosled_jezika") || "null");
+    if (Array.isArray(saved) && saved.length > 0) {
+      const mapa = new Map(SVI_JEZICI_DEFAULT.map(x => [x[0], x]));
+      const uredjena = saved.map(ime => mapa.get(ime)).filter(Boolean);
+      const ostali = SVI_JEZICI_DEFAULT.filter(x => !saved.includes(x[0]));
+      listaJezika = [...uredjena, ...ostali];
+    }
+  } catch (e) {}
+
   let srcLang = localStorage.getItem("zadnji_src") || "English (UK)";
   let dstLang = localStorage.getItem("zadnji_dst") || "German";
   let aktivnaStrana = "src", utisano = false, jacinaZvuka = 1.0;
@@ -805,11 +816,23 @@ HTML_STRANICA = """
   let recognition = null, snimam = false, finalTranscript = "", interimTranscript = "", silenceTimer = null, liveBubble = null, obradjujemPrevod = false;
   function nadjiJezik(ime) { return SVI_JEZICI_DEFAULT.find(x => x[0] === ime) || SVI_JEZICI_DEFAULT[0]; }
   function nadjiKod(ime) { return nadjiJezik(ime)[1] || "en-GB"; }
+
+  function pomeriNaVrh(ime) {
+    const idx = listaJezika.findIndex(x => x[0] === ime);
+    if (idx > -1) {
+      const [izabrani] = listaJezika.splice(idx, 1);
+      listaJezika.unshift(izabrani);
+      try {
+        localStorage.setItem("redosled_jezika", JSON.stringify(listaJezika.map(x => x[0])));
+      } catch (e) {}
+    }
+  }
+
   function osveziEkran() { localStorage.setItem("zadnji_src", srcLang); localStorage.setItem("zadnji_dst", dstLang); const s = nadjiJezik(srcLang), d = nadjiJezik(dstLang); document.getElementById("srcEn").innerText = s[0]; document.getElementById("srcNat").innerText = "(" + s[2] + ")"; document.getElementById("dstEn").innerText = d[0]; document.getElementById("dstNat").innerText = "(" + d[2] + ")"; }
   function zameniJezike() { const t = srcLang; srcLang = dstLang; dstLang = t; osveziEkran(); }
   function otvoriPretragu(strana) { if (avatarExpanded) return; aktivnaStrana = strana; document.getElementById("searchInput").value = ""; prikaziListu(listaJezika); document.getElementById("langModal").classList.add("open"); }
   function zatvoriPretragu() { document.getElementById("langModal").classList.remove("open"); }
-  function prikaziListu(lista) { const c = document.getElementById("langList"); c.innerHTML = ""; lista.forEach(item => { const d = document.createElement("div"); d.className = "lang-item"; d.innerHTML = `<span>${item[0]}</span><span style="color:#94a3b8;font-size:14px;">(${item[2]})</span>`; d.onclick = () => { if (aktivnaStrana === "src") srcLang = item[0]; else dstLang = item[0]; osveziEkran(); zatvoriPretragu(); }; c.appendChild(d); }); }
+  function prikaziListu(lista) { const c = document.getElementById("langList"); c.innerHTML = ""; lista.forEach(item => { const d = document.createElement("div"); d.className = "lang-item"; d.innerHTML = `<span>${item[0]}</span><span style="color:#94a3b8;font-size:14px;">(${item[2]})</span>`; d.onclick = () => { if (aktivnaStrana === "src") srcLang = item[0]; else dstLang = item[0]; pomeriNaVrh(item[0]); osveziEkran(); zatvoriPretragu(); }; c.appendChild(d); }); }
   function filtrirajJezike() { const q = document.getElementById("searchInput").value.trim().toLowerCase(); prikaziListu(!q ? listaJezika : listaJezika.filter(i => (i[0] + " " + i[2] + " " + (i[3] || "")).toLowerCase().includes(q))); }
   async function novaPrica() { document.getElementById("chatBox").innerHTML = ""; document.getElementById("status").innerText = "Cleared."; stopTtsWatch(); setAvatarSpeaking(false); await guardedFetch("/reset", { method: "POST" }); }
   async function podeliAplikaciju() { if (navigator.share) { try { await navigator.share({ title: "Live Translator AI", url: window.location.href }); } catch (_) {} } }

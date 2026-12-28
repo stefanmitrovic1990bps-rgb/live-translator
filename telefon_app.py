@@ -4,6 +4,8 @@ import hmac
 import hashlib
 import base64
 import sqlite3
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from collections import defaultdict, deque
 from flask import Flask, request, jsonify, render_template_string, send_from_directory
 from google import genai
@@ -19,11 +21,26 @@ TRIAL_SALT = os.environ.get("TRIAL_SALT") or APP_SECRET
 TOKEN_TTL_SECONDS = int(os.environ.get("TOKEN_TTL_SECONDS", "900"))
 ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
-# Besplatna proba u sekundama (180s = 3 min)
-FREE_TRIAL_SECONDS = int(os.environ.get("FREE_TRIAL_SECONDS", "180"))
+# Vremenska zona za dnevni reset (ponoć u Beogradu)
+RESET_TZ_NAME = os.environ.get("RESET_TZ", "Europe/Belgrade")
+try:
+    RESET_TZ = ZoneInfo(RESET_TZ_NAME)
+except Exception:
+    RESET_TZ = ZoneInfo("UTC")
+
+# Dnevni besplatni limit u sekundama (900s = 15 min, resetuje se u ponoć)
+FREE_TRIAL_SECONDS = int(os.environ.get("FREE_TRIAL_SECONDS", "900"))
 EST_SEC_PER_TEXT_REQ = 6
 EST_SEC_PER_IMAGE_REQ = 12
 TRIAL_DB_PATH = os.environ.get("TRIAL_DB_PATH", "trial_usage.sqlite3")
+
+# Opciona Play Integrity / app-gate zaštita (isključeno dok ne povežeš Android omotač)
+REQUIRE_PLAY_INTEGRITY = os.environ.get("REQUIRE_PLAY_INTEGRITY", "0").strip().lower() in {"1", "true", "yes"}
+PLAY_GATE_KEY = os.environ.get("PLAY_GATE_KEY", "").strip()
+
+# Pragovi upozorenja za kupljene sate (u sekundama)
+WARN_15M_SECONDS = 15 * 60
+WARN_5M_SECONDS = 5 * 60
 
 # Paketi za prikaz (prava naplata ide preko Google Play Billing-a na Androidu)
 PACKAGES = [
@@ -50,6 +67,14 @@ _used_nonces = {}
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_IMAGE_BYTES + 64 * 1024
 
+def _current_day_key() -> str:
+    return datetime.now(RESET_TZ).strftime("%Y-%m-%d")
+
+def _seconds_until_midnight() -> int:
+    now_dt = datetime.now(RESET_TZ)
+    next_midnight = (now_dt + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(1, int((next_midnight - now_dt).total_seconds()))
+
 def _init_trial_db():
     conn = sqlite3.connect(TRIAL_DB_PATH)
     try:
@@ -57,11 +82,18 @@ def _init_trial_db():
             """
             CREATE TABLE IF NOT EXISTS trial_quotas (
                 id_hash TEXT PRIMARY KEY,
+                day_key TEXT NOT NULL DEFAULT '',
                 used_seconds INTEGER NOT NULL DEFAULT 0,
+                paid_seconds INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL
             )
             """
         )
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(trial_quotas)").fetchall()}
+        if "day_key" not in cols:
+            conn.execute("ALTER TABLE trial_quotas ADD COLUMN day_key TEXT NOT NULL DEFAULT ''")
+        if "paid_seconds" not in cols:
+            conn.execute("ALTER TABLE trial_quotas ADD COLUMN paid_seconds INTEGER NOT NULL DEFAULT 0")
         conn.commit()
     finally:
         conn.close()
@@ -82,33 +114,81 @@ def _get_trial_client_id(token: str) -> str | None:
         return None
     return _hash_trial_key(f"inst:{install_id}")
 
-def _check_and_consume_trial(client_hash: str, add_seconds: int) -> tuple[bool, int]:
+def _quota_payload(free_remaining: int, paid_remaining: int) -> dict:
+    total_remaining = max(0, free_remaining) + max(0, paid_remaining)
+    resets_in = _seconds_until_midnight()
+    warning = None
+    if paid_remaining > 0:
+        if paid_remaining <= WARN_5M_SECONDS:
+            warning = "warn_5m"
+        elif paid_remaining <= WARN_15M_SECONDS:
+            warning = "warn_15m"
+    return {
+        "free_remaining_seconds": max(0, free_remaining),
+        "paid_remaining_seconds": max(0, paid_remaining),
+        "remaining_seconds": total_remaining,
+        "free_trial_seconds": FREE_TRIAL_SECONDS,
+        "resets_in_seconds": resets_in,
+        "reset_label": "Resets at midnight (24h)",
+        "exhausted": total_remaining <= 0,
+        "warning": warning,
+        "packages": PACKAGES,
+    }
+
+def _check_and_consume_trial(client_hash: str, add_seconds: int) -> tuple[bool, dict]:
     now = int(time.time())
+    day_key = _current_day_key()
     conn = sqlite3.connect(TRIAL_DB_PATH)
     try:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         row = cur.execute(
-            "SELECT used_seconds FROM trial_quotas WHERE id_hash = ?",
+            "SELECT day_key, used_seconds, paid_seconds FROM trial_quotas WHERE id_hash = ?",
             (client_hash,)
         ).fetchone()
-        used = int(row[0]) if row else 0
-        if used + add_seconds > FREE_TRIAL_SECONDS:
+        if row:
+            db_day = row[0] or ""
+            used = int(row[1]) if db_day == day_key else 0
+            paid = int(row[2])
+        else:
+            used = 0
+            paid = 0
+
+        free_rem = max(0, FREE_TRIAL_SECONDS - used)
+        if free_rem + paid < add_seconds:
+            conn.execute(
+                """
+                INSERT INTO trial_quotas (id_hash, day_key, used_seconds, paid_seconds, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id_hash) DO UPDATE SET
+                    day_key = excluded.day_key,
+                    used_seconds = excluded.used_seconds,
+                    updated_at = excluded.updated_at
+                """,
+                (client_hash, day_key, used, paid, now)
+            )
             conn.commit()
-            return False, max(0, FREE_TRIAL_SECONDS - used)
-        new_used = used + add_seconds
+            return False, _quota_payload(free_rem, paid)
+
+        take_free = min(free_rem, add_seconds)
+        take_paid = add_seconds - take_free
+        new_used = used + take_free
+        new_paid = paid - take_paid
+
         cur.execute(
             """
-            INSERT INTO trial_quotas (id_hash, used_seconds, updated_at)
-            VALUES (?, ?, ?)
+            INSERT INTO trial_quotas (id_hash, day_key, used_seconds, paid_seconds, updated_at)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(id_hash) DO UPDATE SET
+                day_key = excluded.day_key,
                 used_seconds = excluded.used_seconds,
+                paid_seconds = excluded.paid_seconds,
                 updated_at = excluded.updated_at
             """,
-            (client_hash, new_used, now)
+            (client_hash, day_key, new_used, new_paid, now)
         )
         conn.commit()
-        return True, max(0, FREE_TRIAL_SECONDS - new_used)
+        return True, _quota_payload(max(0, FREE_TRIAL_SECONDS - new_used), new_paid)
     finally:
         conn.close()
 
@@ -116,35 +196,44 @@ def _refund_trial(client_hash: str, refund_seconds: int):
     if not client_hash or refund_seconds <= 0:
         return
     now = int(time.time())
+    day_key = _current_day_key()
     conn = sqlite3.connect(TRIAL_DB_PATH)
     try:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         row = cur.execute(
-            "SELECT used_seconds FROM trial_quotas WHERE id_hash = ?",
+            "SELECT day_key, used_seconds, paid_seconds FROM trial_quotas WHERE id_hash = ?",
             (client_hash,)
         ).fetchone()
         if row:
-            new_used = max(0, int(row[0]) - refund_seconds)
-            cur.execute(
-                "UPDATE trial_quotas SET used_seconds = ?, updated_at = ? WHERE id_hash = ?",
-                (new_used, now, client_hash)
+            db_day = row[0] or ""
+            used = int(row[1]) if db_day == day_key else 0
+            paid = int(row[2])
+            new_used = max(0, used - refund_seconds)
+            conn.execute(
+                "UPDATE trial_quotas SET day_key = ?, used_seconds = ?, paid_seconds = ?, updated_at = ? WHERE id_hash = ?",
+                (day_key, new_used, paid, now, client_hash)
             )
         conn.commit()
     finally:
         conn.close()
 
-def _read_remaining_trial(client_hash: str | None) -> int:
+def _read_quota_state(client_hash: str | None) -> dict:
     if not client_hash:
-        return FREE_TRIAL_SECONDS
+        return _quota_payload(FREE_TRIAL_SECONDS, 0)
+    day_key = _current_day_key()
     conn = sqlite3.connect(TRIAL_DB_PATH)
     try:
         row = conn.execute(
-            "SELECT used_seconds FROM trial_quotas WHERE id_hash = ?",
+            "SELECT day_key, used_seconds, paid_seconds FROM trial_quotas WHERE id_hash = ?",
             (client_hash,)
         ).fetchone()
-        used = int(row[0]) if row else 0
-        return max(0, FREE_TRIAL_SECONDS - used)
+        if not row:
+            return _quota_payload(FREE_TRIAL_SECONDS, 0)
+        db_day = row[0] or ""
+        used = int(row[1]) if db_day == day_key else 0
+        paid = int(row[2])
+        return _quota_payload(max(0, FREE_TRIAL_SECONDS - used), paid)
     finally:
         conn.close()
 
@@ -198,7 +287,6 @@ def _check_anti_replay(nonce: str, ts_raw: str) -> bool:
     now = int(time.time())
     if abs(now - ts) > REPLAY_WINDOW_SEC:
         return False
-    # Očisti stare nonce-eve
     expired = [k for k, exp in _used_nonces.items() if exp < now]
     for k in expired[:1000]:
         _used_nonces.pop(k, None)
@@ -207,7 +295,18 @@ def _check_anti_replay(nonce: str, ts_raw: str) -> bool:
     _used_nonces[nonce] = now + REPLAY_WINDOW_SEC
     return True
 
+def _verify_play_gate() -> bool:
+    if not REQUIRE_PLAY_INTEGRITY:
+        return True
+    provided = (request.headers.get("X-Play-Integrity") or "").strip()
+    if PLAY_GATE_KEY and hmac.compare_digest(provided, PLAY_GATE_KEY):
+        return True
+    return False
+
 def _guard_api_request(cost_seconds: int, consume_quota: bool = True, require_replay: bool = True):
+    if not _verify_play_gate():
+        return None, (jsonify({"error": "Play Integrity verification required."}), 403)
+
     if request.headers.get("X-Requested-With") != "LiveTranslatorApp":
         return None, (jsonify({"error": "Unauthorized client."}), 401)
 
@@ -241,13 +340,12 @@ def _guard_api_request(cost_seconds: int, consume_quota: bool = True, require_re
         return None, (jsonify({"error": "Rate limit exceeded (session)."}), 429)
 
     if consume_quota:
-        allowed_q, remaining = _check_and_consume_trial(client_hash, cost_seconds)
+        allowed_q, q_state = _check_and_consume_trial(client_hash, cost_seconds)
         if not allowed_q:
             return None, (jsonify({
-                "error": "Free trial minutes exhausted.",
+                "error": "Daily free 15-min limit reached. Resets at midnight.",
                 "code": "TRIAL_EXHAUSTED",
-                "remaining_seconds": remaining,
-                "packages": PACKAGES
+                **q_state
             }), 402)
 
     return client_hash, None
@@ -298,6 +396,8 @@ def manifest():
 
 @app.route("/session_token", methods=["POST"])
 def session_token():
+    if not _verify_play_gate():
+        return jsonify({"error": "Play Integrity verification required."}), 403
     if request.headers.get("X-Requested-With") != "LiveTranslatorApp":
         return jsonify({"error": "Unauthorized."}), 401
     now = time.monotonic()
@@ -306,13 +406,11 @@ def session_token():
         return jsonify({"error": "Too many token requests."}), 429
     tok = _issue_session_token()
     client_hash = _get_trial_client_id(tok)
-    remaining = _read_remaining_trial(client_hash)
+    q_state = _read_quota_state(client_hash)
     return jsonify({
         "token": tok,
         "expires_in": TOKEN_TTL_SECONDS,
-        "remaining_seconds": remaining,
-        "free_trial_seconds": FREE_TRIAL_SECONDS,
-        "packages": PACKAGES
+        **q_state
     })
 
 @app.route("/quota", methods=["GET"])
@@ -320,13 +418,7 @@ def quota():
     client_hash, guard_err = _guard_api_request(0, consume_quota=False, require_replay=False)
     if guard_err:
         return guard_err
-    remaining = _read_remaining_trial(client_hash)
-    return jsonify({
-        "remaining_seconds": remaining,
-        "free_trial_seconds": FREE_TRIAL_SECONDS,
-        "exhausted": remaining <= 0,
-        "packages": PACKAGES
-    })
+    return jsonify(_read_quota_state(client_hash))
 
 LANGUAGES = [
     ("English (UK)", "en-GB", "British English", "engleski britanski uk united kingdom england britain"),
@@ -663,9 +755,10 @@ HTML_STRANICA = """
 <div class="modal" id="paywallModal">
   <div class="paywall-card">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <strong style="font-size:18px;">Free 3-min trial finished</strong>
+      <strong style="font-size:18px;">Daily 15-min free limit reached</strong>
       <button class="close-btn" onclick="zatvoriPaywall()">✕</button>
     </div>
+    <p id="paywallResetInfo" style="margin:0; color:#94a3b8; font-size:13px;">Resets at midnight (24h).</p>
     <p style="margin:0; color:#cbd5e1; font-size:14px;">Choose a time package (Google Play Billing required on Android release):</p>
     <div id="packList" style="display:flex; flex-direction:column; gap:8px;"></div>
   </div>
@@ -689,6 +782,8 @@ HTML_STRANICA = """
   let dstLang = localStorage.getItem("zadnji_dst") || "German";
   let aktivnaStrana = "src", utisano = false, jacinaZvuka = 1.0;
   const SILENCE_TO_TRANSLATE_MS = 1000;
+
+  let shownWarn15 = false, shownWarn5 = false;
 
   function obezbediInstallId() {
     let id = "";
@@ -724,6 +819,7 @@ HTML_STRANICA = """
         if (r.ok && d.token) {
           sessionToken = d.token;
           if (Array.isArray(d.packages)) packagesCache = d.packages;
+          obradiUpozorenja(d);
           return sessionToken;
         }
       } catch (_) {}
@@ -756,9 +852,30 @@ HTML_STRANICA = """
     return res;
   }
 
-  function otvoriPaywall(packages) {
+  function formatResetTime(sec) {
+    const s = Math.max(0, Number(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return `Resets at midnight (in ${h}h ${m}m).`;
+  }
+
+  function obradiUpozorenja(data) {
+    if (!data || !data.warning) return;
+    const status = document.getElementById("status");
+    if (data.warning === "warn_5m" && !shownWarn5) {
+      shownWarn5 = true;
+      status.innerText = "Warning: 5 min left on paid balance. Top up soon.";
+    } else if (data.warning === "warn_15m" && !shownWarn15) {
+      shownWarn15 = true;
+      status.innerText = "Notice: 15 min left on paid balance. Top up 15+ min.";
+    }
+  }
+
+  function otvoriPaywall(packages, resetsInSec = null) {
     const list = packages && packages.length ? packages : packagesCache;
     const box = document.getElementById("packList");
+    const info = document.getElementById("paywallResetInfo");
+    if (info && resetsInSec !== null) info.innerText = formatResetTime(resetsInSec);
     box.innerHTML = "";
     (list || []).forEach(p => {
       const btn = document.createElement("button");
@@ -855,15 +972,20 @@ HTML_STRANICA = """
       const res = await guardedFetch("/translate_text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cist, src: izvorJezik, dst: ciljniJezik }) });
       const data = await res.json();
       if (data.error) {
-        if (data.code === "TRIAL_EXHAUSTED") { status.innerText = "Free trial finished."; otvoriPaywall(data.packages); }
-        else status.innerText = "Error: " + data.error;
+        if (data.code === "TRIAL_EXHAUSTED") {
+          status.innerText = formatResetTime(data.resets_in_seconds);
+          otvoriPaywall(data.packages, data.resets_in_seconds);
+        } else status.innerText = "Error: " + data.error;
         return;
       }
       const prevod = (data.translated || "").trim();
       if (!prevod) { status.innerText = "No translation."; return; }
       dodajPoruku(prevod, "dst", ciljniJezik);
       status.innerText = "Speaking...";
-      procitaj(prevod, ciljniJezik, () => { status.innerText = "Done."; });
+      procitaj(prevod, ciljniJezik, () => {
+        status.innerText = "Done.";
+        obradiUpozorenja(data);
+      });
     } catch (e) { status.innerText = "Network error: " + e.message; }
     finally { obradjujemPrevod = false; }
   }
@@ -872,13 +994,16 @@ HTML_STRANICA = """
   function ugasiSve(poruka = "Stopped.") { snimam = false; ocistiTajmer(); finalTranscript = ""; interimTranscript = ""; ukloniLivePreview(); if (recognition) { try { recognition.abort(); } catch (_) {} recognition = null; } stopTtsWatch(); setAvatarSpeaking(false); try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {} postaviDugmeTalk(); document.getElementById("status").innerText = poruka; }
   async function pokreniSlusanje() { if (!SpeechRecognition) return; ugasiSve("Starting microphone..."); finalTranscript = ""; interimTranscript = ""; snimam = true; postaviDugmeStop(); recognition = new SpeechRecognition(); recognition.lang = nadjiKod(srcLang); recognition.interimResults = true; recognition.onresult = (e) => { const t = e.results[e.results.length - 1][0].transcript.trim(); finalTranscript = t; azurirajLivePreview(t); ocistiTajmer(); silenceTimer = setTimeout(zavrsiIZapocniPrevod, SILENCE_TO_TRANSLATE_MS); }; recognition.onend = () => { if (snimam) zavrsiIZapocniPrevod(); }; recognition.start(); }
   async function toggleSnimanje() { if (!snimam) await pokreniSlusanje(); else await zavrsiIZapocniPrevod(); }
-  async function posaljiSliku(input) { if (!input.files || !input.files[0]) return; const status = document.getElementById("status"); status.innerText = "Reading & translating photo..."; const fd = new FormData(); fd.append("image", input.files[0]); fd.append("dst", dstLang); try { const res = await guardedFetch("/translate_image", { method: "POST", body: fd }); const data = await res.json(); if (data.error) { if (data.code === "TRIAL_EXHAUSTED") otvoriPaywall(data.packages); else status.innerText = "Error: " + data.error; return; } dodajPoruku("📷 " + (data.original || "Photo text"), "src"); dodajPoruku(data.translated, "dst", dstLang); status.innerText = "Done."; procitaj(data.translated, dstLang); } finally { input.value = ""; } }
+  async function posaljiSliku(input) { if (!input.files || !input.files[0]) return; const status = document.getElementById("status"); status.innerText = "Reading & translating photo..."; const fd = new FormData(); fd.append("image", input.files[0]); fd.append("dst", dstLang); try { const res = await guardedFetch("/translate_image", { method: "POST", body: fd }); const data = await res.json(); if (data.error) { if (data.code === "TRIAL_EXHAUSTED") otvoriPaywall(data.packages, data.resets_in_seconds); else status.innerText = "Error: " + data.error; return; } dodajPoruku("📷 " + (data.original || "Photo text"), "src"); dodajPoruku(data.translated, "dst", dstLang); status.innerText = "Done."; obradiUpozorenja(data); procitaj(data.translated, dstLang); } finally { input.value = ""; } }
   async function posaljiTekst() { const i = document.getElementById("manualTextInput"); const t = i.value.trim(); if (!t) return; i.value = ""; await prevediIProcitaj(t, srcLang, dstLang, true); }
   function toggleMute() { utisano = !utisano; document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊"; if (utisano) { stopTtsWatch(); setAvatarSpeaking(false); if (window.speechSynthesis) window.speechSynthesis.cancel(); } else syncAvatarVideos(); }
   function promeniJacinu(v) { jacinaZvuka = parseFloat(v); utisano = (jacinaZvuka === 0); document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊"; }
 
   osveziEkran();
-  obezbediToken(false).then(() => guardedFetch("/quota", { method: "GET" }, false).then(r => r.json()).then(d => { if (d && Array.isArray(d.packages)) packagesCache = d.packages; }).catch(() => {}));
+  obezbediToken(false).then(() => guardedFetch("/quota", { method: "GET" }, false).then(r => r.json()).then(d => {
+    if (d && Array.isArray(d.packages)) packagesCache = d.packages;
+    obradiUpozorenja(d);
+  }).catch(() => {}));
 </script>
 </body>
 </html>
@@ -919,15 +1044,16 @@ def translate_image():
             "Extract all visible text from this image accurately. Return ONLY the extracted text, nothing else."
         ])
         tekst = (odgovor_ocr.text or "").strip()[:MAX_TEXT_CHARS]
+        q_state = _read_quota_state(client_hash)
         if not tekst:
-            return jsonify({"original": "", "translated": "", "remaining_seconds": _read_remaining_trial(client_hash)})
+            return jsonify({"original": "", "translated": "", **q_state})
         odgovor_prevod = pozovi_gemini(
             f"Translate into natural, fluent {dst}. Native script only (for Hindi, Devanagari only). Output ONLY the translation.\n\n{tekst}"
         )
         return jsonify({
             "original": tekst,
             "translated": (odgovor_prevod.text or "").strip(),
-            "remaining_seconds": _read_remaining_trial(client_hash)
+            **q_state
         })
     except Exception:
         _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
@@ -953,9 +1079,10 @@ def translate_text():
             f"Keep domain terms consistent in {dst} (for example, in Hindi use 'पैलेट' for pallet, never 'फलेटे'). "
             f"Translate from {src} to natural, concise, everyday {dst} strictly in native script. Output ONLY the translation.\n\n{tekst}"
         )
+        q_state = _read_quota_state(client_hash)
         return jsonify({
             "translated": (odgovor.text or "").strip(),
-            "remaining_seconds": _read_remaining_trial(client_hash)
+            **q_state
         })
     except Exception:
         _refund_trial(client_hash, EST_SEC_PER_TEXT_REQ)

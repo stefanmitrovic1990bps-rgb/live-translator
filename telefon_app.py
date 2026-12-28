@@ -235,9 +235,13 @@ def _add_security_headers(response):
         )
     return response
 
-@app.route("/avatar_girl.jpg")
-def avatar_girl():
-    return send_from_directory(".", "avatar_girl.jpg", mimetype="image/jpeg")
+@app.route("/avatar_listen.mp4")
+def avatar_listen():
+    return send_from_directory(".", "avatar_listen.mp4", mimetype="video/mp4")
+
+@app.route("/avatar_talk.mp4")
+def avatar_talk():
+    return send_from_directory(".", "avatar_talk.mp4", mimetype="video/mp4")
 
 @app.route("/manifest.json")
 def manifest():
@@ -250,9 +254,9 @@ def manifest():
         "theme_color": "#0b0f19",
         "icons": [
             {
-                "src": "/avatar_girl.jpg",
+                "src": "https://cdn-icons-png.flaticon.com/512/3898/3898082.png",
                 "sizes": "512x512",
-                "type": "image/jpeg"
+                "type": "image/png"
             }
         ]
     })
@@ -611,108 +615,21 @@ HTML_STRANICA = """
     padding-bottom: 0 !important;
   }
 
-  /* Avatar: zajednički sloj da se oči i usta pomeraju zajedno sa glavom */
+  /* Video avatar: listen ide uvek kad je uključen, talk samo dok se čuje glas */
   #avatarStage {
     position: relative;
     width: 100%;
     height: 100%;
-    transform-origin: 50% 42%;
-    animation: headIdleMove 6.5s ease-in-out infinite;
-    will-change: transform;
+    overflow: hidden;
   }
-  .avatar-speaking #avatarStage {
-    animation: headTalkMove 2.8s ease-in-out infinite;
-  }
-  @keyframes headIdleMove {
-    0%, 100% { transform: scale(1.03) translate(0px, 0px) rotate(0deg); }
-    25% { transform: scale(1.035) translate(1.5px, -1px) rotate(0.6deg); }
-    50% { transform: scale(1.04) translate(0px, -2px) rotate(0deg); }
-    75% { transform: scale(1.035) translate(-1.5px, -1px) rotate(-0.6deg); }
-  }
-  @keyframes headTalkMove {
-    0%, 100% { transform: scale(1.04) translate(0px, 0px) rotate(0deg); }
-    25% { transform: scale(1.05) translate(2px, -2px) rotate(1deg); }
-    50% { transform: scale(1.045) translate(0px, -1px) rotate(-0.8deg); }
-    75% { transform: scale(1.05) translate(-2px, -2.5px) rotate(0.6deg); }
-  }
-
-  #avatarImg {
+  .avatar-vid {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
     object-position: 50% 20%;
-    display: block;
-  }
-
-  /* Treptanje na svakih 10 sekundi (uvek: i kad ćuti i kad priča) */
-  .blink-overlay {
-    position: absolute;
-    left: 50%;
-    top: 39%;
-    width: 34%;
-    height: 5.2%;
-    transform: translate(-50%, -50%) scaleY(0.05);
-    transform-origin: 50% 50%;
-    border-radius: 999px;
-    background: linear-gradient(
-      to bottom,
-      rgba(56, 38, 32, 0.92) 0%,
-      rgba(92, 64, 54, 0.96) 50%,
-      rgba(48, 33, 28, 0.92) 100%
-    );
-    filter: blur(1.2px);
-    opacity: 0;
-    pointer-events: none;
-    z-index: 2;
-    animation: girlBlink10s 10s linear infinite;
-  }
-  @keyframes girlBlink10s {
-    0%, 95.8%, 100% {
-      opacity: 0;
-      transform: translate(-50%, -50%) scaleY(0.05);
-    }
-    96.6%, 97.6% {
-      opacity: 1;
-      transform: translate(-50%, -50%) scaleY(1);
-    }
-    98.4% {
-      opacity: 0;
-      transform: translate(-50%, -50%) scaleY(0.05);
-    }
-  }
-
-  /* Diskretno pomeranje usta samo dok priča */
-  .lip-cue {
-    position: absolute;
-    left: 50%;
-    top: 56.6%;
-    width: 17%;
-    height: 5.5%;
-    transform: translate(-50%, -50%) scaleX(0.92) scaleY(0.25);
-    border-radius: 999px;
-    background: radial-gradient(
-      ellipse at center,
-      rgba(28, 12, 16, 0.72) 0%,
-      rgba(135, 62, 72, 0.42) 60%,
-      rgba(255, 232, 228, 0) 100%
-    );
-    filter: blur(1.8px);
-    opacity: 0;
-    pointer-events: none;
-    z-index: 2;
-  }
-  .avatar-speaking .lip-cue {
-    animation: lipOpenSoft 0.36s infinite ease-in-out;
-  }
-  @keyframes lipOpenSoft {
-    0%, 100% {
-      opacity: 0.15;
-      transform: translate(-50%, -50%) scaleX(0.92) scaleY(0.25);
-    }
-    50% {
-      opacity: 0.85;
-      transform: translate(-50%, -44%) scaleX(1.08) scaleY(1.15);
-    }
+    display: none;
   }
 
   .voice-wave {
@@ -810,9 +727,8 @@ HTML_STRANICA = """
 
 <div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;">
   <div id="avatarStage">
-    <img id="avatarImg" src="/avatar_girl.jpg" alt="Avatar">
-    <div class="blink-overlay" aria-hidden="true"></div>
-    <div class="lip-cue" aria-hidden="true"></div>
+    <video id="avatarListenVid" class="avatar-vid" src="/avatar_listen.mp4" loop muted playsinline preload="auto"></video>
+    <video id="avatarTalkVid" class="avatar-vid" src="/avatar_talk.mp4" loop muted playsinline preload="auto"></video>
   </div>
   <div class="voice-wave" aria-hidden="true">
     <span></span><span></span><span></span><span></span><span></span>
@@ -910,7 +826,54 @@ HTML_STRANICA = """
   // Avatar stanje
   let avatarEnabled = false;
   let avatarExpanded = false;
+  let avatarSpeakingActive = false;
   let wakeLockSentinel = null;
+  let ttsWatchTimer = null;
+
+  function syncAvatarVideos() {
+    const listenVid = document.getElementById("avatarListenVid");
+    const talkVid = document.getElementById("avatarTalkVid");
+    if (!listenVid || !talkVid) return;
+
+    if (!avatarEnabled || document.hidden) {
+      listenVid.pause();
+      talkVid.pause();
+      listenVid.style.display = "none";
+      talkVid.style.display = "none";
+      return;
+    }
+
+    const actuallyAudibleSpeaking = avatarSpeakingActive && !utisano && jacinaZvuka > 0;
+    if (actuallyAudibleSpeaking) {
+      listenVid.style.display = "none";
+      talkVid.style.display = "block";
+      listenVid.pause();
+      if (talkVid.paused) talkVid.play().catch(() => {});
+    } else {
+      talkVid.style.display = "none";
+      listenVid.style.display = "block";
+      talkVid.pause();
+      if (listenVid.paused) listenVid.play().catch(() => {});
+    }
+  }
+
+  function startTtsWatch() {
+    stopTtsWatch();
+    if (!("speechSynthesis" in window)) return;
+    ttsWatchTimer = setInterval(() => {
+      const playing = Boolean(window.speechSynthesis.speaking) && !window.speechSynthesis.paused && !utisano && jacinaZvuka > 0;
+      if (playing !== avatarSpeakingActive) {
+        setAvatarSpeaking(playing);
+      }
+    }, 150);
+  }
+
+  function stopTtsWatch() {
+    if (ttsWatchTimer) {
+      clearInterval(ttsWatchTimer);
+      ttsWatchTimer = null;
+    }
+  }
 
   async function setAvatarWakeLock(active) {
     try {
@@ -934,20 +897,23 @@ HTML_STRANICA = """
       if (fsBtn) fsBtn.innerText = "↗";
       box.style.cssText = "display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;";
       setAvatarWakeLock(false);
+      syncAvatarVideos();
       return;
     }
 
+    const borderCol = avatarSpeakingActive ? "#22c55e" : "#4b5563";
     if (avatarExpanded) {
       document.body.classList.add("avatar-fs-mode");
-      box.style.cssText = "display:block; position:fixed; top:104px; left:14px; right:14px; height:calc(100dvh - 282px); border-radius:20px; border:2px solid " + (box.classList.contains("avatar-speaking") ? "#22c55e" : "#4b5563") + "; background:#111827; z-index:1500; overflow:hidden;";
+      box.style.cssText = "display:block; position:fixed; top:104px; left:14px; right:14px; height:calc(100dvh - 282px); border-radius:20px; border:2px solid " + borderCol + "; background:#111827; z-index:1500; overflow:hidden;";
       if (fsBtn) fsBtn.innerText = "↙";
       setAvatarWakeLock(true);
     } else {
       document.body.classList.remove("avatar-fs-mode");
-      box.style.cssText = "display:block; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid " + (box.classList.contains("avatar-speaking") ? "#22c55e" : "#4b5563") + "; background:#111827; z-index:999; overflow:hidden;";
+      box.style.cssText = "display:block; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid " + borderCol + "; background:#111827; z-index:999; overflow:hidden;";
       if (fsBtn) fsBtn.innerText = "↗";
       setAvatarWakeLock(false);
     }
+    syncAvatarVideos();
   }
 
   function toggleAvatarEnabled() {
@@ -955,7 +921,8 @@ HTML_STRANICA = """
     const btn = document.getElementById("avatarToggleBtn");
     if (btn) btn.classList.toggle("avatar-on", avatarEnabled);
     if (!avatarEnabled) {
-      setAvatarSpeaking(false);
+      avatarSpeakingActive = false;
+      stopTtsWatch();
     }
     applyAvatarBoxLayout();
   }
@@ -969,9 +936,11 @@ HTML_STRANICA = """
   function setAvatarSpeaking(isSpeaking) {
     const box = document.getElementById("videoAssistant");
     if (!box) return;
-    const active = Boolean(isSpeaking) && avatarEnabled;
+    const active = Boolean(isSpeaking) && avatarEnabled && !utisano && jacinaZvuka > 0;
+    avatarSpeakingActive = active;
     box.classList.toggle("avatar-speaking", active);
     box.style.borderColor = active ? "#22c55e" : "#4b5563";
+    syncAvatarVideos();
   }
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1077,6 +1046,7 @@ HTML_STRANICA = """
   async function novaPrica() {
     document.getElementById("chatBox").innerHTML = "";
     document.getElementById("status").innerText = "Cleared.";
+    stopTtsWatch();
     setAvatarSpeaking(false);
     await guardedFetch("/reset", { method: "POST" });
   }
@@ -1140,7 +1110,8 @@ HTML_STRANICA = """
   }
 
   function procitaj(tekst, jezik, onDone = null) {
-    if (utisano || !("speechSynthesis" in window)) {
+    if (utisano || jacinaZvuka <= 0 || !("speechSynthesis" in window)) {
+      stopTtsWatch();
       setAvatarSpeaking(false);
       if (onDone) onDone();
       return;
@@ -1151,17 +1122,24 @@ HTML_STRANICA = """
       u.lang = nadjiKod(jezik);
       u.rate = 1.0;
       u.volume = jacinaZvuka;
-      u.onstart = () => setAvatarSpeaking(true);
-      u.onend = () => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        stopTtsWatch();
         setAvatarSpeaking(false);
         if (onDone) onDone();
       };
-      u.onerror = () => {
-        setAvatarSpeaking(false);
-        if (onDone) onDone();
+      u.onstart = () => {
+        setAvatarSpeaking(true);
+        startTtsWatch();
       };
+      u.onend = finish;
+      u.onerror = finish;
       window.speechSynthesis.speak(u);
+      startTtsWatch();
     } catch (e) {
+      stopTtsWatch();
       setAvatarSpeaking(false);
       if (onDone) onDone();
     }
@@ -1310,6 +1288,7 @@ HTML_STRANICA = """
       recognition = null;
     }
     oslobodiFilterBuke();
+    stopTtsWatch();
     setAvatarSpeaking(false);
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
     postaviDugmeTalk();
@@ -1386,10 +1365,12 @@ HTML_STRANICA = """
     if (document.hidden) {
       ugasiSve("Paused (app in background).");
       setAvatarWakeLock(false);
+      syncAvatarVideos();
     } else {
       if (avatarEnabled && avatarExpanded) {
         setAvatarWakeLock(true);
       }
+      syncAvatarVideos();
       document.getElementById("status").innerText = "Ready. Tap TALK to speak.";
     }
   });
@@ -1397,6 +1378,7 @@ HTML_STRANICA = """
   window.addEventListener("pagehide", () => {
     ugasiSve("Paused.");
     setAvatarWakeLock(false);
+    syncAvatarVideos();
   });
 
   async function posaljiSliku(input) {
@@ -1445,8 +1427,11 @@ HTML_STRANICA = """
     const btn = document.getElementById("muteBtn");
     btn.innerText = utisano ? "🔇" : "🔊";
     if (utisano) {
+      stopTtsWatch();
       setAvatarSpeaking(false);
       if (window.speechSynthesis) window.speechSynthesis.cancel();
+    } else {
+      syncAvatarVideos();
     }
   }
 function promeniJacinu(vrednost) {
@@ -1461,11 +1446,22 @@ function promeniJacinu(vrednost) {
     const u = new SpeechSynthesisUtterance("Test");
     u.lang = "en-US";
     u.volume = jacinaZvuka;
-    u.onstart = () => setAvatarSpeaking(true);
-    u.onend = () => setAvatarSpeaking(false);
-    u.onerror = () => setAvatarSpeaking(false);
+    u.onstart = () => {
+      setAvatarSpeaking(true);
+      startTtsWatch();
+    };
+    u.onend = () => {
+      stopTtsWatch();
+      setAvatarSpeaking(false);
+    };
+    u.onerror = () => {
+      stopTtsWatch();
+      setAvatarSpeaking(false);
+    };
     window.speechSynthesis.speak(u);
+    startTtsWatch();
   } else {
+    stopTtsWatch();
     setAvatarSpeaking(false);
   }
 }

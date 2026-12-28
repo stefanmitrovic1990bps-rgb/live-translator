@@ -200,7 +200,7 @@ HTML_STRANICA = """
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Live Translator</title>
 <style>
-  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  *, *::before, *::after { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; padding: 14px; }
 
   /* Dva velika kvadratna dugmeta: levo zeleno, desno plavo */
@@ -262,7 +262,25 @@ HTML_STRANICA = """
   .mic-btn.recording { background: #ef4444; color: white; animation: pulse 1.2s infinite; }
   .icon-btn { width: 50px; height: 50px; border-radius: 25px; border: none; background: #334155; color: #f8fafc; font-size: 20px; cursor: pointer; flex-shrink: 0; }
   .icon-btn:active { background: #475569; transform: scale(0.95); }
+  .icon-btn.avatar-on { background: #16a34a; color: #ffffff; }
   @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.72; } 100% { opacity: 1; } }
+
+  /* Avatar animacije */
+  #avatarHead, #avatarMouth {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  @keyframes mouthTalk {
+    0%, 100% { transform: scaleY(0.45); }
+    50% { transform: scaleY(1.65); }
+  }
+  @keyframes headNod {
+    0%, 100% { transform: rotate(0deg) translateY(0px); }
+    25% { transform: rotate(-3deg) translateY(1.5px); }
+    75% { transform: rotate(3deg) translateY(-1px); }
+  }
+  .avatar-speaking #avatarMouth { animation: mouthTalk 0.24s infinite ease-in-out; }
+  .avatar-speaking #avatarHead  { animation: headNod 1.1s infinite ease-in-out; }
 
   /* Prozor sa lupom za izbor jezika */
   .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.95); z-index: 999; flex-direction: column; padding: 16px; }
@@ -302,6 +320,7 @@ HTML_STRANICA = """
 </div>
 
 <div class="controls">
+  <button class="icon-btn" id="avatarToggleBtn" type="button" onclick="toggleAvatarEnabled()" title="Toggle Avatar">🎭</button>
   <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑️</button>
   <button class="icon-btn" onclick="podeliAplikaciju()" title="Share app">📤</button>
   <button class="icon-btn" onclick="document.getElementById('imgMenu').style.display='flex'" title="Camera or Gallery">📷</button>
@@ -312,6 +331,19 @@ HTML_STRANICA = """
     <button onclick="event.stopPropagation(); document.getElementById('galleryInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#2563eb; color:white;">🖼️ Galerija</button>
   </div>
   <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()">🎤 TALK</button>
+</div>
+
+<div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;">
+  <svg id="avatarSvg" viewBox="0 0 120 160" style="width:100%; height:100%; display:block;">
+    <path d="M24 155 Q60 112 96 155 Z" fill="#2563eb"/>
+    <g id="avatarHead">
+      <circle cx="60" cy="65" r="34" fill="#f3c6a5"/>
+      <circle cx="48" cy="58" r="4" fill="#111827"/>
+      <circle cx="72" cy="58" r="4" fill="#111827"/>
+      <ellipse id="avatarMouth" cx="60" cy="82" rx="10" ry="3" fill="#991b1b"/>
+    </g>
+  </svg>
+  <button id="avatarFsBtn" type="button" onclick="toggleAvatarFullscreen()" title="Fullscreen" style="position:absolute; right:6px; bottom:6px; border:none; border-radius:999px; background:rgba(0,0,0,0.65); color:#fff; width:28px; height:28px; cursor:pointer;">↗</button>
 </div>
 
 <div class="modal" id="langModal">
@@ -345,6 +377,83 @@ HTML_STRANICA = """
   let utisano = false;
   let jacinaZvuka = 1.0;
   const SILENCE_TO_TRANSLATE_MS = 1000;
+
+  // Avatar stanje
+  let avatarEnabled = false;
+  let avatarExpanded = false;
+  let wakeLockSentinel = null;
+
+  async function setAvatarWakeLock(active) {
+    try {
+      if (active && "wakeLock" in navigator) {
+        wakeLockSentinel = await navigator.wakeLock.request("screen");
+      } else if (!active && wakeLockSentinel) {
+        await wakeLockSentinel.release();
+        wakeLockSentinel = null;
+      }
+    } catch (_) {}
+  }
+
+  function toggleAvatarEnabled() {
+    avatarEnabled = !avatarEnabled;
+    const box = document.getElementById("videoAssistant");
+    const btn = document.getElementById("avatarToggleBtn");
+    if (btn) btn.classList.toggle("avatar-on", avatarEnabled);
+    if (!box) return;
+    box.style.display = avatarEnabled ? "block" : "none";
+    if (!avatarEnabled) {
+      avatarExpanded = false;
+      const fsBtn = document.getElementById("avatarFsBtn");
+      if (fsBtn) fsBtn.innerText = "↗";
+      box.style.inset = "auto";
+      box.style.top = "112px";
+      box.style.right = "14px";
+      box.style.width = "88px";
+      box.style.height = "128px";
+      box.style.borderRadius = "16px";
+      box.style.zIndex = "999";
+      setAvatarSpeaking(false);
+      setAvatarWakeLock(false);
+    }
+  }
+
+  function toggleAvatarFullscreen() {
+    if (!avatarEnabled) return;
+    avatarExpanded = !avatarExpanded;
+    const box = document.getElementById("videoAssistant");
+    const fsBtn = document.getElementById("avatarFsBtn");
+    if (!box) return;
+    if (avatarExpanded) {
+      box.style.inset = "0";
+      box.style.top = "0";
+      box.style.left = "0";
+      box.style.right = "0";
+      box.style.width = "100vw";
+      box.style.height = "100vh";
+      box.style.borderRadius = "0";
+      box.style.zIndex = "2000";
+      if (fsBtn) fsBtn.innerText = "↙";
+      setAvatarWakeLock(true);
+    } else {
+      box.style.inset = "auto";
+      box.style.top = "112px";
+      box.style.right = "14px";
+      box.style.width = "88px";
+      box.style.height = "128px";
+      box.style.borderRadius = "16px";
+      box.style.zIndex = "999";
+      if (fsBtn) fsBtn.innerText = "↗";
+      setAvatarWakeLock(false);
+    }
+  }
+
+  function setAvatarSpeaking(isSpeaking) {
+    const box = document.getElementById("videoAssistant");
+    if (!box) return;
+    const active = Boolean(isSpeaking) && avatarEnabled;
+    box.classList.toggle("avatar-speaking", active);
+    box.style.borderColor = active ? "#22c55e" : "#4b5563";
+  }
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
@@ -448,6 +557,7 @@ HTML_STRANICA = """
   async function novaPrica() {
     document.getElementById("chatBox").innerHTML = "";
     document.getElementById("status").innerText = "Cleared.";
+    setAvatarSpeaking(false);
     await fetch("/reset", { method: "POST" });
   }
 
@@ -511,6 +621,7 @@ HTML_STRANICA = """
 
   function procitaj(tekst, jezik, onDone = null) {
     if (utisano || !("speechSynthesis" in window)) {
+      setAvatarSpeaking(false);
       if (onDone) onDone();
       return;
     }
@@ -520,12 +631,18 @@ HTML_STRANICA = """
       u.lang = nadjiKod(jezik);
       u.rate = 1.0;
       u.volume = jacinaZvuka;
-      if (onDone) {
-        u.onend = () => onDone();
-        u.onerror = () => onDone();
-      }
+      u.onstart = () => setAvatarSpeaking(true);
+      u.onend = () => {
+        setAvatarSpeaking(false);
+        if (onDone) onDone();
+      };
+      u.onerror = () => {
+        setAvatarSpeaking(false);
+        if (onDone) onDone();
+      };
       window.speechSynthesis.speak(u);
     } catch (e) {
+      setAvatarSpeaking(false);
       if (onDone) onDone();
     }
   }
@@ -671,6 +788,7 @@ HTML_STRANICA = """
       recognition = null;
     }
     oslobodiFilterBuke();
+    setAvatarSpeaking(false);
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
     postaviDugmeTalk();
     document.getElementById("status").innerText = poruka;
@@ -745,13 +863,18 @@ HTML_STRANICA = """
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       ugasiSve("Paused (app in background).");
+      setAvatarWakeLock(false);
     } else {
+      if (avatarEnabled && avatarExpanded) {
+        setAvatarWakeLock(true);
+      }
       document.getElementById("status").innerText = "Ready. Tap TALK to speak.";
     }
   });
 
   window.addEventListener("pagehide", () => {
     ugasiSve("Paused.");
+    setAvatarWakeLock(false);
   });
 
   async function posaljiSliku(input) {
@@ -797,8 +920,9 @@ HTML_STRANICA = """
     utisano = !utisano;
     const btn = document.getElementById("muteBtn");
     btn.innerText = utisano ? "🔇" : "🔊";
-    if (utisano && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
+    if (utisano) {
+      setAvatarSpeaking(false);
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
     }
   }
 function promeniJacinu(vrednost) {
@@ -813,7 +937,12 @@ function promeniJacinu(vrednost) {
     const u = new SpeechSynthesisUtterance("Test");
     u.lang = "en-US";
     u.volume = jacinaZvuka;
+    u.onstart = () => setAvatarSpeaking(true);
+    u.onend = () => setAvatarSpeaking(false);
+    u.onerror = () => setAvatarSpeaking(false);
     window.speechSynthesis.speak(u);
+  } else {
+    setAvatarSpeaking(false);
   }
 }
   osveziEkran();

@@ -1,6 +1,6 @@
 import os
 import time
-from flask import Flask, request, jsonify, render_template_string
+from flask import Flask, request, jsonify, render_template_string, send_from_directory
 from google import genai
 from google.genai import types
 
@@ -9,6 +9,10 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 app = Flask(__name__)
+
+@app.route("/avatar_girl.jpg")
+def avatar_girl():
+    return send_from_directory(".", "avatar_girl.jpg", mimetype="image/jpeg")
 
 @app.route("/manifest.json")
 def manifest():
@@ -316,21 +320,21 @@ HTML_STRANICA = """
   @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.72; } 100% { opacity: 1; } }
 
   /* Avatar animacije */
-  #avatarHead, #avatarMouth {
-    transform-box: fill-box;
-    transform-origin: center;
+  #avatarImg {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 20%;
+    display: block;
+    transform-origin: 50% 35%;
+    transition: transform 0.25s ease;
   }
-  @keyframes mouthTalk {
-    0%, 100% { transform: scaleY(0.45); }
-    50% { transform: scaleY(1.65); }
+  @keyframes girlTalk {
+    0%, 100% { transform: scale(1) rotate(0deg) translateY(0px); }
+    25% { transform: scale(1.03) rotate(-1.5deg) translateY(1px); }
+    75% { transform: scale(1.03) rotate(1.5deg) translateY(-1px); }
   }
-  @keyframes headNod {
-    0%, 100% { transform: rotate(0deg) translateY(0px); }
-    25% { transform: rotate(-3deg) translateY(1.5px); }
-    75% { transform: rotate(3deg) translateY(-1px); }
-  }
-  .avatar-speaking #avatarMouth { animation: mouthTalk 0.24s infinite ease-in-out; }
-  .avatar-speaking #avatarHead  { animation: headNod 1.1s infinite ease-in-out; }
+  .avatar-speaking #avatarImg { animation: girlTalk 1.1s infinite ease-in-out; }
 
   /* Prozor sa lupom za izbor jezika */
   .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.95); z-index: 999; flex-direction: column; padding: 16px; }
@@ -394,15 +398,7 @@ HTML_STRANICA = """
 </div>
 
 <div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;">
-  <svg id="avatarSvg" viewBox="0 0 120 160" style="width:100%; height:100%; display:block;">
-    <path d="M24 155 Q60 112 96 155 Z" fill="#2563eb"/>
-    <g id="avatarHead">
-      <circle cx="60" cy="65" r="34" fill="#f3c6a5"/>
-      <circle cx="48" cy="58" r="4" fill="#111827"/>
-      <circle cx="72" cy="58" r="4" fill="#111827"/>
-      <ellipse id="avatarMouth" cx="60" cy="82" rx="10" ry="3" fill="#991b1b"/>
-    </g>
-  </svg>
+  <img id="avatarImg" src="/avatar_girl.jpg" alt="Avatar">
   <button id="avatarFsBtn" type="button" onclick="toggleAvatarFullscreen()" title="Fullscreen" style="position:absolute; right:6px; bottom:6px; border:none; border-radius:999px; background:rgba(0,0,0,0.65); color:#fff; width:28px; height:28px; cursor:pointer;">↗</button>
 </div>
 

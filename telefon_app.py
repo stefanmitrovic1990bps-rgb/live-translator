@@ -319,25 +319,108 @@ HTML_STRANICA = """
   .icon-btn.avatar-on { background: #16a34a; color: #ffffff; }
   @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.72; } 100% { opacity: 1; } }
 
-  /* Avatar animacije */
+  /* Režim velikog avatara: jezici na vrhu (zaključani), ⇄ i TALK uvek vidljivi */
+  body.avatar-fs-mode .top-bar {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    right: 14px;
+    z-index: 2500 !important;
+    margin-bottom: 0;
+    pointer-events: none;
+  }
+  body.avatar-fs-mode .lang {
+    cursor: default;
+    opacity: 0.96;
+  }
+  body.avatar-fs-mode .lang-hint { display: none; }
+  body.avatar-fs-mode .chat-box,
+  body.avatar-fs-mode .media-row,
+  body.avatar-fs-mode .text-row,
+  body.avatar-fs-mode #avatarToggleBtn,
+  body.avatar-fs-mode #clearHistoryBtn {
+    display: none !important;
+  }
+  body.avatar-fs-mode .status {
+    position: fixed;
+    left: 14px;
+    right: 14px;
+    bottom: 98px;
+    z-index: 2500 !important;
+    background: rgba(15, 23, 42, 0.8);
+    border-radius: 10px;
+    padding: 4px 8px;
+    margin: 0 !important;
+  }
+  body.avatar-fs-mode .swap-bar-btn {
+    position: fixed;
+    left: 14px;
+    right: 14px;
+    bottom: 132px;
+    width: auto;
+    z-index: 2500 !important;
+    margin: 0 !important;
+  }
+  body.avatar-fs-mode .controls {
+    position: fixed;
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    z-index: 2500 !important;
+    padding-bottom: 0 !important;
+  }
+
+  /* Prirodnije disanje + talasi glasa (bez robotskog klimanja glave) */
   #avatarImg {
     width: 100%;
     height: 100%;
     object-fit: cover;
     object-position: 50% 20%;
     display: block;
-    transform-origin: 50% 35%;
-    transition: transform 0.25s ease;
+    transform-origin: 50% 42%;
+    transition: transform 0.35s ease, filter 0.35s ease;
   }
-  @keyframes girlTalk {
-    0%, 100% { transform: scale(1) rotate(0deg) translateY(0px); }
-    25% { transform: scale(1.03) rotate(-1.5deg) translateY(1px); }
-    75% { transform: scale(1.03) rotate(1.5deg) translateY(-1px); }
+  @keyframes girlBreathe {
+    0%, 100% { transform: scale(1) translateY(0px); }
+    50% { transform: scale(1.018) translateY(-1.5px); }
   }
-  .avatar-speaking #avatarImg { animation: girlTalk 1.1s infinite ease-in-out; }
+  .avatar-speaking #avatarImg {
+    animation: girlBreathe 2.4s infinite ease-in-out;
+    filter: brightness(1.04) contrast(1.03);
+  }
+  .voice-wave {
+    position: absolute;
+    left: 50%;
+    bottom: 14%;
+    transform: translateX(-50%);
+    display: none;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.72);
+    backdrop-filter: blur(4px);
+    pointer-events: none;
+  }
+  .avatar-speaking .voice-wave { display: inline-flex; }
+  .voice-wave span {
+    width: 4px;
+    height: 10px;
+    border-radius: 999px;
+    background: #4ade80;
+    animation: waveBar 0.7s infinite ease-in-out;
+  }
+  .voice-wave span:nth-child(2) { animation-delay: 0.12s; height: 16px; }
+  .voice-wave span:nth-child(3) { animation-delay: 0.24s; height: 12px; }
+  .voice-wave span:nth-child(4) { animation-delay: 0.36s; height: 16px; }
+  .voice-wave span:nth-child(5) { animation-delay: 0.48s; height: 10px; }
+  @keyframes waveBar {
+    0%, 100% { transform: scaleY(0.5); opacity: 0.65; }
+    50% { transform: scaleY(1.35); opacity: 1; }
+  }
 
   /* Prozor sa lupom za izbor jezika */
-  .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.95); z-index: 999; flex-direction: column; padding: 16px; }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.95); z-index: 3000; flex-direction: column; padding: 16px; }
   .modal.open { display: flex; }
   .modal-header { display: flex; gap: 8px; margin-bottom: 12px; }
   .search-input { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid #3b82f6; background: #1e293b; color: white; font-size: 16px; outline: none; }
@@ -386,7 +469,7 @@ HTML_STRANICA = """
 <!-- Red 4: maska, korpa i ogromno TALK dugme -->
 <div class="controls">
   <button class="icon-btn" id="avatarToggleBtn" type="button" onclick="toggleAvatarEnabled()" title="Toggle Avatar">🎭</button>
-  <button class="icon-btn" type="button" onclick="novaPrica()" title="Clear history">🗑️</button>
+  <button class="icon-btn" id="clearHistoryBtn" type="button" onclick="novaPrica()" title="Clear history">🗑️</button>
   <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()">🎤 TALK</button>
 </div>
 
@@ -399,6 +482,9 @@ HTML_STRANICA = """
 
 <div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;">
   <img id="avatarImg" src="/avatar_girl.jpg" alt="Avatar">
+  <div class="voice-wave" aria-hidden="true">
+    <span></span><span></span><span></span><span></span><span></span>
+  </div>
   <button id="avatarFsBtn" type="button" onclick="toggleAvatarFullscreen()" title="Fullscreen" style="position:absolute; right:6px; bottom:6px; border:none; border-radius:999px; background:rgba(0,0,0,0.65); color:#fff; width:28px; height:28px; cursor:pointer;">↗</button>
 </div>
 
@@ -450,57 +536,47 @@ HTML_STRANICA = """
     } catch (_) {}
   }
 
-  function toggleAvatarEnabled() {
-    avatarEnabled = !avatarEnabled;
+  function applyAvatarBoxLayout() {
     const box = document.getElementById("videoAssistant");
-    const btn = document.getElementById("avatarToggleBtn");
-    if (btn) btn.classList.toggle("avatar-on", avatarEnabled);
+    const fsBtn = document.getElementById("avatarFsBtn");
     if (!box) return;
-    box.style.display = avatarEnabled ? "block" : "none";
+
     if (!avatarEnabled) {
+      document.body.classList.remove("avatar-fs-mode");
       avatarExpanded = false;
-      const fsBtn = document.getElementById("avatarFsBtn");
       if (fsBtn) fsBtn.innerText = "↗";
-      box.style.inset = "auto";
-      box.style.top = "112px";
-      box.style.right = "14px";
-      box.style.width = "88px";
-      box.style.height = "128px";
-      box.style.borderRadius = "16px";
-      box.style.zIndex = "999";
-      setAvatarSpeaking(false);
+      box.style.cssText = "display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;";
+      setAvatarWakeLock(false);
+      return;
+    }
+
+    if (avatarExpanded) {
+      document.body.classList.add("avatar-fs-mode");
+      box.style.cssText = "display:block; position:fixed; top:104px; left:14px; right:14px; height:calc(100dvh - 282px); border-radius:20px; border:2px solid " + (box.classList.contains("avatar-speaking") ? "#22c55e" : "#4b5563") + "; background:#111827; z-index:1500; overflow:hidden;";
+      if (fsBtn) fsBtn.innerText = "↙";
+      setAvatarWakeLock(true);
+    } else {
+      document.body.classList.remove("avatar-fs-mode");
+      box.style.cssText = "display:block; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid " + (box.classList.contains("avatar-speaking") ? "#22c55e" : "#4b5563") + "; background:#111827; z-index:999; overflow:hidden;";
+      if (fsBtn) fsBtn.innerText = "↗";
       setAvatarWakeLock(false);
     }
+  }
+
+  function toggleAvatarEnabled() {
+    avatarEnabled = !avatarEnabled;
+    const btn = document.getElementById("avatarToggleBtn");
+    if (btn) btn.classList.toggle("avatar-on", avatarEnabled);
+    if (!avatarEnabled) {
+      setAvatarSpeaking(false);
+    }
+    applyAvatarBoxLayout();
   }
 
   function toggleAvatarFullscreen() {
     if (!avatarEnabled) return;
     avatarExpanded = !avatarExpanded;
-    const box = document.getElementById("videoAssistant");
-    const fsBtn = document.getElementById("avatarFsBtn");
-    if (!box) return;
-    if (avatarExpanded) {
-      box.style.inset = "0";
-      box.style.top = "0";
-      box.style.left = "0";
-      box.style.right = "0";
-      box.style.width = "100vw";
-      box.style.height = "100vh";
-      box.style.borderRadius = "0";
-      box.style.zIndex = "2000";
-      if (fsBtn) fsBtn.innerText = "↙";
-      setAvatarWakeLock(true);
-    } else {
-      box.style.inset = "auto";
-      box.style.top = "112px";
-      box.style.right = "14px";
-      box.style.width = "88px";
-      box.style.height = "128px";
-      box.style.borderRadius = "16px";
-      box.style.zIndex = "999";
-      if (fsBtn) fsBtn.innerText = "↗";
-      setAvatarWakeLock(false);
-    }
+    applyAvatarBoxLayout();
   }
 
   function setAvatarSpeaking(isSpeaking) {
@@ -561,6 +637,7 @@ HTML_STRANICA = """
   }
 
   function otvoriPretragu(strana) {
+    if (avatarExpanded) return;
     aktivnaStrana = strana;
     document.getElementById("searchInput").value = "";
     prikaziListu(listaJezika);

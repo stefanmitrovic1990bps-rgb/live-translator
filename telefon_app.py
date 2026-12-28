@@ -725,7 +725,7 @@ HTML_STRANICA = """
   <button onclick="event.stopPropagation(); document.getElementById('galleryInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#2563eb; color:white;">🖼️ Galerija</button>
 </div>
 
-<div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;">
+<div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden; touch-action:none; cursor:grab;">
   <div id="avatarStage">
     <video id="avatarListenVid" class="avatar-vid" src="/avatar_listen.mp4" loop muted playsinline preload="auto"></video>
     <video id="avatarTalkVid" class="avatar-vid" src="/avatar_talk.mp4" loop muted playsinline preload="auto"></video>
@@ -733,7 +733,8 @@ HTML_STRANICA = """
   <div class="voice-wave" aria-hidden="true">
     <span></span><span></span><span></span><span></span><span></span>
   </div>
-  <button id="avatarFsBtn" type="button" onclick="toggleAvatarFullscreen()" title="Fullscreen" style="position:absolute; right:6px; bottom:6px; border:none; border-radius:999px; background:rgba(0,0,0,0.65); color:#fff; width:28px; height:28px; cursor:pointer; z-index:4;">↗</button>
+  <button id="avatarResetBtn" type="button" onclick="event.stopPropagation(); resetAvatarPosition();" title="Reset position" style="position:absolute; left:6px; bottom:6px; border:none; border-radius:999px; background:rgba(0,0,0,0.65); color:#fff; width:28px; height:28px; cursor:pointer; z-index:4;">↺</button>
+  <button id="avatarFsBtn" type="button" onclick="event.stopPropagation(); toggleAvatarFullscreen();" title="Fullscreen" style="position:absolute; right:6px; bottom:6px; border:none; border-radius:999px; background:rgba(0,0,0,0.65); color:#fff; width:28px; height:28px; cursor:pointer; z-index:4;">↗</button>
 </div>
 
 <div class="modal" id="langModal">
@@ -823,12 +824,36 @@ HTML_STRANICA = """
     return res;
   }
 
-  // Avatar stanje
+  // Avatar stanje + prevlačenje i vraćanje pozicije
   let avatarEnabled = false;
   let avatarExpanded = false;
   let avatarSpeakingActive = false;
   let wakeLockSentinel = null;
   let ttsWatchTimer = null;
+  let avatarCustomPos = null; // { left, top }
+
+  function loadAvatarPos() {
+    try {
+      const raw = localStorage.getItem("avatar_pos");
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      if (p && typeof p.left === "number" && typeof p.top === "number") return p;
+    } catch (_) {}
+    return null;
+  }
+
+  function saveAvatarPos(pos) {
+    try {
+      if (pos) localStorage.setItem("avatar_pos", JSON.stringify(pos));
+      else localStorage.removeItem("avatar_pos");
+    } catch (_) {}
+  }
+
+  function resetAvatarPosition() {
+    avatarCustomPos = null;
+    saveAvatarPos(null);
+    applyAvatarBoxLayout();
+  }
 
   function syncAvatarVideos() {
     const listenVid = document.getElementById("avatarListenVid");
@@ -889,13 +914,14 @@ HTML_STRANICA = """
   function applyAvatarBoxLayout() {
     const box = document.getElementById("videoAssistant");
     const fsBtn = document.getElementById("avatarFsBtn");
+    const resetBtn = document.getElementById("avatarResetBtn");
     if (!box) return;
 
     if (!avatarEnabled) {
       document.body.classList.remove("avatar-fs-mode");
       avatarExpanded = false;
       if (fsBtn) fsBtn.innerText = "↗";
-      box.style.cssText = "display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;";
+      box.style.cssText = "display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden; touch-action:none; cursor:grab;";
       setAvatarWakeLock(false);
       syncAvatarVideos();
       return;
@@ -904,17 +930,68 @@ HTML_STRANICA = """
     const borderCol = avatarSpeakingActive ? "#22c55e" : "#4b5563";
     if (avatarExpanded) {
       document.body.classList.add("avatar-fs-mode");
-      box.style.cssText = "display:block; position:fixed; top:104px; left:14px; right:14px; height:calc(100dvh - 282px); border-radius:20px; border:2px solid " + borderCol + "; background:#111827; z-index:1500; overflow:hidden;";
+      box.style.cssText = "display:block; position:fixed; top:104px; left:14px; right:14px; height:calc(100dvh - 282px); border-radius:20px; border:2px solid " + borderCol + "; background:#111827; z-index:1500; overflow:hidden; touch-action:auto; cursor:default;";
       if (fsBtn) fsBtn.innerText = "↙";
+      if (resetBtn) resetBtn.style.display = "none";
       setAvatarWakeLock(true);
     } else {
       document.body.classList.remove("avatar-fs-mode");
-      box.style.cssText = "display:block; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid " + borderCol + "; background:#111827; z-index:999; overflow:hidden;";
+      if (!avatarCustomPos) avatarCustomPos = loadAvatarPos();
+      const posCss = avatarCustomPos
+        ? `left:${Math.round(avatarCustomPos.left)}px; top:${Math.round(avatarCustomPos.top)}px; right:auto;`
+        : `top:112px; right:14px; left:auto;`;
+      box.style.cssText = "display:block; position:fixed; " + posCss + " width:88px; height:128px; border-radius:16px; border:2px solid " + borderCol + "; background:#111827; z-index:999; overflow:hidden; touch-action:none; cursor:grab;";
       if (fsBtn) fsBtn.innerText = "↗";
+      if (resetBtn) resetBtn.style.display = "block";
       setAvatarWakeLock(false);
     }
     syncAvatarVideos();
   }
+
+  (function initAvatarDrag() {
+    const box = document.getElementById("videoAssistant");
+    if (!box) return;
+    let dragging = false;
+    let startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+    box.addEventListener("pointerdown", (e) => {
+      if (!avatarEnabled || avatarExpanded) return;
+      if (e.target && e.target.closest("button")) return;
+      const rect = box.getBoundingClientRect();
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      origLeft = rect.left;
+      origTop = rect.top;
+      box.style.cursor = "grabbing";
+      try { box.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
+    box.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      const rect = box.getBoundingClientRect();
+      const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+      const nextLeft = Math.min(maxLeft, Math.max(8, origLeft + dx));
+      const nextTop = Math.min(maxTop, Math.max(8, origTop + dy));
+      avatarCustomPos = { left: nextLeft, top: nextTop };
+      box.style.left = Math.round(nextLeft) + "px";
+      box.style.top = Math.round(nextTop) + "px";
+      box.style.right = "auto";
+    });
+
+    function endDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      box.style.cursor = "grab";
+      if (avatarCustomPos) saveAvatarPos(avatarCustomPos);
+      try { box.releasePointerCapture(e.pointerId); } catch (_) {}
+    }
+    box.addEventListener("pointerup", endDrag);
+    box.addEventListener("pointercancel", endDrag);
+  })();
 
   function toggleAvatarEnabled() {
     avatarEnabled = !avatarEnabled;

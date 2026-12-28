@@ -1631,7 +1631,12 @@ def translate_text():
         return jsonify({"error": "Text too long."}), 413
     try:
         odgovor = pozovi_gemini(
-            f"You are an expert human translator. Silently fix any minor typos, speech-recognition errors, or accidental mid-sentence capitalization (do NOT treat capitalized common nouns like 'Đak' as proper names—translate their actual meaning). Translate the following text from {src} to natural, fluent {dst}. Always write the translation strictly in the native script of {dst} (e.g., Devanagari for Hindi, Cyrillic for Russian, Arabic script for Arabic). Never use Latin transliteration/romanization. Output ONLY the translation.\n\n{tekst}"
+            f"You are an expert human translator for spoken and workplace conversations. "
+            f"Silently fix obvious speech-to-text typos, missing punctuation, and accidental mid-sentence capitalization (do NOT treat common nouns like 'Đak' as proper names—translate their actual meaning). "
+            f"Keep domain terms consistent in {dst} (for example, in Hindi use 'पैलेट' for pallet, never 'फलेटे'). "
+            f"Translate from {src} to natural, concise, everyday {dst}. "
+            f"Always write the translation strictly in the native script of {dst} (e.g., Devanagari for Hindi, Cyrillic for Russian, Arabic script for Arabic). Never use Latin transliteration/romanization. "
+            f"Output ONLY the translation.\n\n{tekst}"
         )
         return jsonify({
             "translated": (odgovor.text or "").strip(),

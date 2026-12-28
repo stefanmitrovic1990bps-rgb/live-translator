@@ -370,7 +370,7 @@ HTML_STRANICA = """
     padding-bottom: 0 !important;
   }
 
-  /* Avatar slika + treptanje na svakih 10s (uvek) + pomeranje usta samo dok priča */
+  /* Avatar slika + diskretno pomeranje usta samo dok priča (bez treptanja) */
   #avatarImg {
     width: 100%;
     height: 100%;
@@ -380,56 +380,36 @@ HTML_STRANICA = """
     transform-origin: 50% 42%;
     transition: transform 0.35s ease, filter 0.35s ease;
   }
-  .blink-overlay {
-    position: absolute;
-    left: 50%;
-    top: 36.5%;
-    width: 44%;
-    height: 8.5%;
-    transform: translate(-50%, -50%) scaleY(0);
-    transform-origin: 50% 50%;
-    border-radius: 999px;
-    background: radial-gradient(ellipse at center, rgba(46, 36, 32, 0.72) 0%, rgba(72, 54, 48, 0.38) 65%, rgba(0, 0, 0, 0) 100%);
-    filter: blur(2.5px);
-    opacity: 0;
-    pointer-events: none;
-    animation: girlBlink10s 10s infinite ease-in-out;
-  }
-  @keyframes girlBlink10s {
-    0%, 96.5%, 100% {
-      opacity: 0;
-      transform: translate(-50%, -50%) scaleY(0);
-    }
-    97.8%, 98.6% {
-      opacity: 0.92;
-      transform: translate(-50%, -50%) scaleY(1);
-    }
-  }
-
   .lip-cue {
     position: absolute;
     left: 50%;
-    top: 56%;
-    width: 24%;
-    height: 7%;
-    transform: translate(-50%, -50%) scaleX(0.85) scaleY(0.4);
+    top: 56.6%;
+    width: 17%;
+    height: 5.5%;
+    transform: translate(-50%, -50%) scaleX(0.92) scaleY(0.25);
     border-radius: 999px;
-    background: radial-gradient(ellipse at center, rgba(255, 228, 225, 0.32) 0%, rgba(190, 110, 115, 0.16) 65%, rgba(0, 0, 0, 0) 100%);
-    filter: blur(3px);
+    background: radial-gradient(
+      ellipse at center,
+      rgba(28, 12, 16, 0.72) 0%,
+      rgba(135, 62, 72, 0.42) 60%,
+      rgba(255, 232, 228, 0) 100%
+    );
+    filter: blur(1.8px);
     opacity: 0;
     pointer-events: none;
+    z-index: 2;
   }
   .avatar-speaking .lip-cue {
-    animation: lipSoftMove 0.42s infinite ease-in-out;
+    animation: lipOpenSoft 0.36s infinite ease-in-out;
   }
-  @keyframes lipSoftMove {
+  @keyframes lipOpenSoft {
     0%, 100% {
-      opacity: 0.22;
-      transform: translate(-50%, -50%) scaleX(0.9) scaleY(0.45);
+      opacity: 0.15;
+      transform: translate(-50%, -50%) scaleX(0.92) scaleY(0.25);
     }
     50% {
-      opacity: 0.65;
-      transform: translate(-50%, -46%) scaleX(1.12) scaleY(1.05);
+      opacity: 0.85;
+      transform: translate(-50%, -44%) scaleX(1.08) scaleY(1.15);
     }
   }
 
@@ -446,6 +426,7 @@ HTML_STRANICA = """
     background: rgba(15, 23, 42, 0.72);
     backdrop-filter: blur(4px);
     pointer-events: none;
+    z-index: 3;
   }
   .avatar-speaking .voice-wave { display: inline-flex; }
   .voice-wave span {
@@ -527,12 +508,11 @@ HTML_STRANICA = """
 
 <div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;">
   <img id="avatarImg" src="/avatar_girl.jpg" alt="Avatar">
-  <div class="blink-overlay" aria-hidden="true"></div>
   <div class="lip-cue" aria-hidden="true"></div>
   <div class="voice-wave" aria-hidden="true">
     <span></span><span></span><span></span><span></span><span></span>
   </div>
-  <button id="avatarFsBtn" type="button" onclick="toggleAvatarFullscreen()" title="Fullscreen" style="position:absolute; right:6px; bottom:6px; border:none; border-radius:999px; background:rgba(0,0,0,0.65); color:#fff; width:28px; height:28px; cursor:pointer;">↗</button>
+  <button id="avatarFsBtn" type="button" onclick="toggleAvatarFullscreen()" title="Fullscreen" style="position:absolute; right:6px; bottom:6px; border:none; border-radius:999px; background:rgba(0,0,0,0.65); color:#fff; width:28px; height:28px; cursor:pointer; z-index:4;">↗</button>
 </div>
 
 <div class="modal" id="langModal">

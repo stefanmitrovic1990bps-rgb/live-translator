@@ -1,5 +1,10 @@
 import os
 import time
+import hmac
+import hashlib
+import base64
+import sqlite3
+from collections import defaultdict, deque
 from flask import Flask, request, jsonify, render_template_string, send_from_directory
 from google import genai
 from google.genai import types
@@ -8,7 +13,195 @@ from google.genai import types
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 client = genai.Client(api_key=GEMINI_API_KEY)
 
+# Tajni ključevi iz okruženja (bez čuvanja glasova i prepiski)
+APP_SECRET = os.environ.get("APP_SECRET") or os.urandom(32).hex()
+TRIAL_SALT = os.environ.get("TRIAL_SALT") or APP_SECRET
+TOKEN_TTL_SECONDS = int(os.environ.get("TOKEN_TTL_SECONDS", "900"))
+
+# Besplatna proba u sekundama (npr. 180s = 3 min; možeš promeniti preko FREE_TRIAL_SECONDS)
+FREE_TRIAL_SECONDS = int(os.environ.get("FREE_TRIAL_SECONDS", "180"))
+EST_SEC_PER_TEXT_REQ = 6
+EST_SEC_PER_IMAGE_REQ = 12
+TRIAL_DB_PATH = os.environ.get("TRIAL_DB_PATH", "trial_usage.sqlite3")
+
+# Limiti zaštite od zloupotrebe i nenamernog trošenja kvote
+MAX_TEXT_CHARS = 1500
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
+ALLOWED_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
+RATE_LIMIT_WINDOW_SEC = 60
+MAX_REQ_PER_IP_PER_MIN = 45
+MAX_REQ_PER_TOKEN_PER_MIN = 35
+REQUEST_TIMEOUT_SEC = 20
+
+# Samo kratkotrajni brojači u RAM-u (NE čuvaju nikakav tekst, glas ni prepisku)
+_ip_hits = defaultdict(deque)
+_token_hits = defaultdict(deque)
+
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = MAX_IMAGE_BYTES + 64 * 1024
+
+def _init_trial_db():
+    conn = sqlite3.connect(TRIAL_DB_PATH)
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS trial_quotas (
+                id_hash TEXT PRIMARY KEY,
+                used_seconds INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+_init_trial_db()
+
+def _client_ip() -> str:
+    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return xff or (request.remote_addr or "unknown")
+
+def _hash_trial_key(raw_id: str) -> str:
+    msg = f"{TRIAL_SALT}:{raw_id}".encode("utf-8")
+    return hashlib.sha256(msg).hexdigest()
+
+def _get_trial_client_id(token: str) -> str:
+    # Kombinuje heš instalacionog/uređajnog ID-ja (ako postoji) i kratkotrajni token
+    install_id = (request.headers.get("X-Install-Id") or "").strip()[:128]
+    if install_id:
+        return _hash_trial_key(f"inst:{install_id}")
+    tok_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
+    return _hash_trial_key(f"tok:{tok_hash}")
+
+def _check_and_consume_trial(client_hash: str, add_seconds: int) -> tuple[bool, int]:
+    now = int(time.time())
+    conn = sqlite3.connect(TRIAL_DB_PATH)
+    try:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        row = cur.execute(
+            "SELECT used_seconds FROM trial_quotas WHERE id_hash = ?",
+            (client_hash,)
+        ).fetchone()
+        used = int(row[0]) if row else 0
+        if used + add_seconds > FREE_TRIAL_SECONDS:
+            conn.commit()
+            return False, max(0, FREE_TRIAL_SECONDS - used)
+        new_used = used + add_seconds
+        cur.execute(
+            """
+            INSERT INTO trial_quotas (id_hash, used_seconds, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(id_hash) DO UPDATE SET
+                used_seconds = excluded.used_seconds,
+                updated_at = excluded.updated_at
+            """,
+            (client_hash, new_used, now)
+        )
+        conn.commit()
+        return True, max(0, FREE_TRIAL_SECONDS - new_used)
+    finally:
+        conn.close()
+
+def _read_remaining_trial(client_hash: str) -> int:
+    conn = sqlite3.connect(TRIAL_DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT used_seconds FROM trial_quotas WHERE id_hash = ?",
+            (client_hash,)
+        ).fetchone()
+        used = int(row[0]) if row else 0
+        return max(0, FREE_TRIAL_SECONDS - used)
+    finally:
+        conn.close()
+
+def _issue_session_token() -> str:
+    exp = int(time.time()) + TOKEN_TTL_SECONDS
+    nonce = base64.urlsafe_b64encode(os.urandom(9)).decode("ascii").rstrip("=")
+    payload = f"{exp}.{nonce}"
+    sig = hmac.new(APP_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).digest()
+    sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"{payload}.{sig_b64}"
+
+def _verify_session_token(token: str) -> bool:
+    if not token or token.count(".") != 2:
+        return False
+    exp_s, nonce, sig_b64 = token.split(".", 2)
+    try:
+        exp = int(exp_s)
+    except ValueError:
+        return False
+    if exp < int(time.time()) or not nonce:
+        return False
+    payload = f"{exp_s}.{nonce}"
+    expected_sig = hmac.new(APP_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).digest()
+    padded = sig_b64 + "=" * (-len(sig_b64) % 4)
+    try:
+        provided_sig = base64.urlsafe_b64decode(padded.encode("ascii"))
+    except Exception:
+        return False
+    return hmac.compare_digest(expected_sig, provided_sig)
+
+def _check_rate_limit(bucket: deque, limit: int, now: float) -> bool:
+    while bucket and (now - bucket[0]) > RATE_LIMIT_WINDOW_SEC:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        return False
+    bucket.append(now)
+    return True
+
+def _guard_api_request(cost_seconds: int):
+    # Provera X-Requested-With i Origin/Referer (osnovna anti-script/CSRF zaštita)
+    if request.headers.get("X-Requested-With") != "LiveTranslatorApp":
+        return None, (jsonify({"error": "Unauthorized client."}), 401)
+
+    origin = request.headers.get("Origin") or ""
+    host_url = request.host_url.rstrip("/")
+    if origin and not origin.startswith(host_url):
+        return None, (jsonify({"error": "Invalid origin."}), 403)
+
+    token = request.headers.get("X-Session-Token", "")
+    if not _verify_session_token(token):
+        return None, (jsonify({"error": "Invalid or expired session token."}), 401)
+
+    now = time.monotonic()
+    ip = _client_ip()
+    token_key = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+    if not _check_rate_limit(_ip_hits[ip], MAX_REQ_PER_IP_PER_MIN, now):
+        return None, (jsonify({"error": "Rate limit exceeded (IP)."}), 429)
+    if not _check_rate_limit(_token_hits[token_key], MAX_REQ_PER_TOKEN_PER_MIN, now):
+        return None, (jsonify({"error": "Rate limit exceeded (session)."}), 429)
+
+    client_hash = _get_trial_client_id(token)
+    allowed, remaining = _check_and_consume_trial(client_hash, cost_seconds)
+    if not allowed:
+        return None, (jsonify({
+            "error": "Free trial minutes exhausted.",
+            "code": "TRIAL_EXHAUSTED",
+            "remaining_seconds": remaining
+        }), 402)
+
+    return client_hash, None
+
+@app.after_request
+def _add_security_headers(response):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    if response.mimetype == "text/html":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "img-src 'self' data: blob: https://cdn-icons-png.flaticon.com; "
+            "style-src 'self' 'unsafe-inline'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; "
+            "media-src 'self' blob:;"
+        )
+    return response
 
 @app.route("/avatar_girl.jpg")
 def avatar_girl():
@@ -32,8 +225,22 @@ def manifest():
         ]
     })
 
-# Pamćenje konteksta u memoriji
-istorija_izvor = []
+@app.route("/session_token", methods=["POST"])
+def session_token():
+    if request.headers.get("X-Requested-With") != "LiveTranslatorApp":
+        return jsonify({"error": "Unauthorized."}), 401
+    now = time.monotonic()
+    ip = _client_ip()
+    if not _check_rate_limit(_ip_hits["tok_" + ip], 30, now):
+        return jsonify({"error": "Too many token requests."}), 429
+    tok = _issue_session_token()
+    client_hash = _get_trial_client_id(tok)
+    remaining = _read_remaining_trial(client_hash)
+    return jsonify({
+        "token": tok,
+        "expires_in": TOKEN_TTL_SECONDS,
+        "remaining_seconds": remaining
+    })
 
 # Format: (Engleski naziv, BCP-47 kod, Maternji naziv, Dodatne ključne reči za pretragu)
 LANGUAGES = [
@@ -180,16 +387,18 @@ LANGUAGES = [
     ("Yiddish", "yi", "ייִדיש", "jidis"),
 ]
 
-# Pomoćna funkcija sa automatskim ponovnim pokušajem kod 503/429 greške
+# Pomoćna funkcija sa automatskim ponovnim pokušajem kod 503/429 greške i timeout zaštitom
 def pozovi_gemini(contents):
+    deadline = time.monotonic() + REQUEST_TIMEOUT_SEC
     for pokusaj in range(3):
         try:
             return client.models.generate_content(
                 model="gemini-3.5-flash-lite",
-                contents=contents
+                contents=contents,
+                config=types.GenerateContentConfig(http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_SEC * 1000))
             )
         except Exception as e:
-            if pokusaj < 2 and ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)):
+            if pokusaj < 2 and time.monotonic() < deadline and ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)):
                 time.sleep(1.2)
                 continue
             raise e
@@ -553,7 +762,7 @@ HTML_STRANICA = """
   <button onclick="posaljiTekst()" style="width:44px; height:44px; border-radius:50%; border:none; background:#22c55e; color:#052e16; font-size:18px; flex-shrink:0;">➤</button>
 </div>
 
-<!-- Red 4: maska, korpa i ogromno TALK dugme -->
+<!-- Red 4: maska, korpa i ogromno zeleno TALK dugme -->
 <div class="controls">
   <button class="icon-btn" id="avatarToggleBtn" type="button" onclick="toggleAvatarEnabled()" title="Toggle Avatar">🎭</button>
   <button class="icon-btn" id="clearHistoryBtn" type="button" onclick="novaPrica()" title="Clear history">🗑️</button>
@@ -610,6 +819,61 @@ HTML_STRANICA = """
   let utisano = false;
   let jacinaZvuka = 1.0;
   const SILENCE_TO_TRANSLATE_MS = 1000;
+
+  function obezbediInstallId() {
+    let id = "";
+    try {
+      id = localStorage.getItem("lt_install_id") || "";
+      if (!id) {
+        const arr = new Uint8Array(16);
+        crypto.getRandomValues(arr);
+        id = Array.from(arr, b => b.toString(16).padStart(2, "0")).join("");
+        localStorage.setItem("lt_install_id", id);
+      }
+    } catch (_) {}
+    return id;
+  }
+  const INSTALL_ID = obezbediInstallId();
+
+  let sessionToken = "";
+  let tokenRefreshPromise = null;
+
+  async function obezbediToken(forceRefresh = false) {
+    if (!forceRefresh && sessionToken) return sessionToken;
+    if (tokenRefreshPromise) return tokenRefreshPromise;
+    tokenRefreshPromise = (async () => {
+      try {
+        const headers = { "X-Requested-With": "LiveTranslatorApp" };
+        if (INSTALL_ID) headers["X-Install-Id"] = INSTALL_ID;
+        const r = await fetch("/session_token", { method: "POST", headers, cache: "no-store" });
+        const d = await r.json();
+        if (r.ok && d.token) {
+          sessionToken = d.token;
+          return sessionToken;
+        }
+      } catch (_) {}
+      return "";
+    })().finally(() => {
+      tokenRefreshPromise = null;
+    });
+    return tokenRefreshPromise;
+  }
+
+  async function guardedFetch(url, options = {}) {
+    let tok = await obezbediToken(false);
+    const headers = Object.assign({}, options.headers || {}, {
+      "X-Requested-With": "LiveTranslatorApp",
+      "X-Session-Token": tok
+    });
+    if (INSTALL_ID) headers["X-Install-Id"] = INSTALL_ID;
+    let res = await fetch(url, Object.assign({}, options, { headers, cache: "no-store" }));
+    if (res.status === 401) {
+      tok = await obezbediToken(true);
+      headers["X-Session-Token"] = tok;
+      res = await fetch(url, Object.assign({}, options, { headers, cache: "no-store" }));
+    }
+    return res;
+  }
 
   // Avatar stanje
   let avatarEnabled = false;
@@ -782,7 +1046,7 @@ HTML_STRANICA = """
     document.getElementById("chatBox").innerHTML = "";
     document.getElementById("status").innerText = "Cleared.";
     setAvatarSpeaking(false);
-    await fetch("/reset", { method: "POST" });
+    await fetch("/reset", { method: "POST", cache: "no-store" });
   }
 
   async function podeliAplikaciju() {
@@ -937,7 +1201,7 @@ HTML_STRANICA = """
   }
 
   async function prevediIProcitaj(tekst, izvorJezik, ciljniJezik, dodajIzvor = true) {
-    const cist = (tekst || "").trim();
+    const cist = (tekst || "").trim().slice(0, 1500);
     if (!cist || obradjujemPrevod) return;
     obradjujemPrevod = true;
 
@@ -948,14 +1212,16 @@ HTML_STRANICA = """
     }
 
     try {
-      const res = await fetch("/translate_text", {
+      const res = await guardedFetch("/translate_text", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: cist, src: izvorJezik, dst: ciljniJezik })
       });
       const data = await res.json();
       if (data.error) {
-        status.innerText = "Error: " + data.error;
+        status.innerText = (data.code === "TRIAL_EXHAUSTED")
+          ? "Free trial finished. Choose a package to continue."
+          : ("Error: " + data.error);
         obradjujemPrevod = false;
         return;
       }
@@ -1111,10 +1377,12 @@ HTML_STRANICA = """
     formData.append("dst", dstLang);
 
     try {
-      const res = await fetch("/translate_image", { method: "POST", body: formData });
+      const res = await guardedFetch("/translate_image", { method: "POST", body: formData });
       const data = await res.json();
       if (data.error) {
-        status.innerText = "Error: " + data.error;
+        status.innerText = (data.code === "TRIAL_EXHAUSTED")
+          ? "Free trial finished. Choose a package to continue."
+          : ("Error: " + data.error);
         return;
       }
       if (!data.translated) {
@@ -1170,6 +1438,7 @@ function promeniJacinu(vrednost) {
   }
 }
   osveziEkran();
+  obezbediToken(false);
 </script>
 </body>
 </html>
@@ -1181,28 +1450,38 @@ def index():
 
 @app.route("/reset", methods=["POST"])
 def reset():
-    istorija_izvor.clear()
     return jsonify({"ok": True})
 
 @app.route("/translate_image", methods=["POST"])
 def translate_image():
+    client_hash, guard_err = _guard_api_request(EST_SEC_PER_IMAGE_REQ)
+    if guard_err:
+        return guard_err
+
     image_file = request.files.get("image")
-    dst = request.form.get("dst", "German")
+    dst = (request.form.get("dst") or "German")[:60]
 
     if not image_file:
         return jsonify({"error": "No image file."}), 400
 
-    image_bytes = image_file.read()
-    mime = image_file.content_type or "image/jpeg"
+    mime = (image_file.mimetype or image_file.content_type or "image/jpeg").lower()
+    if mime not in ALLOWED_IMAGE_MIMES:
+        return jsonify({"error": "Unsupported image type."}), 400
+
+    image_bytes = image_file.read(MAX_IMAGE_BYTES + 1)
+    if not image_bytes:
+        return jsonify({"error": "Empty image file."}), 400
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        return jsonify({"error": "Image too large (max 4MB)."}), 413
 
     try:
         odgovor_ocr = pozovi_gemini([
             types.Part.from_bytes(data=image_bytes, mime_type=mime),
             "Extract all visible text from this image accurately. Return ONLY the extracted text, nothing else. If there is no text, return empty."
         ])
-        tekst = (odgovor_ocr.text or "").strip()
+        tekst = (odgovor_ocr.text or "").strip()[:MAX_TEXT_CHARS]
         if not tekst:
-            return jsonify({"original": "", "translated": ""})
+            return jsonify({"original": "", "translated": "", "remaining_seconds": _read_remaining_trial(client_hash)})
 
         odgovor_prevod = pozovi_gemini(
             f"Translate the following text into natural, fluent {dst}. "
@@ -1211,24 +1490,37 @@ def translate_image():
             f"REMINDER: Respond strictly in the native script of {dst} (no Latin letters except acronyms like DJIA/numbers)."
         )
         prevod = (odgovor_prevod.text or "").strip()
-        return jsonify({"original": tekst, "translated": prevod})
+        return jsonify({
+            "original": tekst,
+            "translated": prevod,
+            "remaining_seconds": _read_remaining_trial(client_hash)
+        })
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 @app.route("/translate_text", methods=["POST"])
 def translate_text():
-    data = request.get_json() or {}
+    client_hash, guard_err = _guard_api_request(EST_SEC_PER_TEXT_REQ)
+    if guard_err:
+        return guard_err
+
+    data = request.get_json(silent=True) or {}
     tekst = (data.get("text") or "").strip()
-    src = data.get("src", "English (UK)")
-    dst = data.get("dst", "German")
+    src = (data.get("src") or "English (UK)")[:60]
+    dst = (data.get("dst") or "German")[:60]
     if not tekst:
         return jsonify({"error": "Empty text."}), 400
+    if len(tekst) > MAX_TEXT_CHARS:
+        return jsonify({"error": "Text too long."}), 413
     try:
         odgovor = pozovi_gemini(
             f"You are an expert human translator. Silently fix any minor typos, speech-recognition errors, or accidental mid-sentence capitalization (do NOT treat capitalized common nouns like 'Đak' as proper names—translate their actual meaning). Translate the following text from {src} to natural, fluent {dst}. Always write the translation strictly in the native script of {dst} (e.g., Devanagari for Hindi, Cyrillic for Russian, Arabic script for Arabic). Never use Latin transliteration/romanization. Output ONLY the translation.\n\n{tekst}"
         )
-        return jsonify({"translated": (odgovor.text or "").strip()})
+        return jsonify({
+            "translated": (odgovor.text or "").strip(),
+            "remaining_seconds": _read_remaining_trial(client_hash)
+        })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

@@ -370,16 +370,77 @@ HTML_STRANICA = """
     padding-bottom: 0 !important;
   }
 
-  /* Avatar slika + diskretno pomeranje usta samo dok priča (bez treptanja) */
+  /* Avatar: zajednički sloj da se oči i usta pomeraju zajedno sa glavom */
+  #avatarStage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform-origin: 50% 42%;
+    animation: headIdleMove 6.5s ease-in-out infinite;
+    will-change: transform;
+  }
+  .avatar-speaking #avatarStage {
+    animation: headTalkMove 2.8s ease-in-out infinite;
+  }
+  @keyframes headIdleMove {
+    0%, 100% { transform: scale(1.03) translate(0px, 0px) rotate(0deg); }
+    25% { transform: scale(1.035) translate(1.5px, -1px) rotate(0.6deg); }
+    50% { transform: scale(1.04) translate(0px, -2px) rotate(0deg); }
+    75% { transform: scale(1.035) translate(-1.5px, -1px) rotate(-0.6deg); }
+  }
+  @keyframes headTalkMove {
+    0%, 100% { transform: scale(1.04) translate(0px, 0px) rotate(0deg); }
+    25% { transform: scale(1.05) translate(2px, -2px) rotate(1deg); }
+    50% { transform: scale(1.045) translate(0px, -1px) rotate(-0.8deg); }
+    75% { transform: scale(1.05) translate(-2px, -2.5px) rotate(0.6deg); }
+  }
+
   #avatarImg {
     width: 100%;
     height: 100%;
     object-fit: cover;
     object-position: 50% 20%;
     display: block;
-    transform-origin: 50% 42%;
-    transition: transform 0.35s ease, filter 0.35s ease;
   }
+
+  /* Treptanje na svakih 10 sekundi (uvek: i kad ćuti i kad priča) */
+  .blink-overlay {
+    position: absolute;
+    left: 50%;
+    top: 39%;
+    width: 34%;
+    height: 5.2%;
+    transform: translate(-50%, -50%) scaleY(0.05);
+    transform-origin: 50% 50%;
+    border-radius: 999px;
+    background: linear-gradient(
+      to bottom,
+      rgba(56, 38, 32, 0.92) 0%,
+      rgba(92, 64, 54, 0.96) 50%,
+      rgba(48, 33, 28, 0.92) 100%
+    );
+    filter: blur(1.2px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2;
+    animation: girlBlink10s 10s linear infinite;
+  }
+  @keyframes girlBlink10s {
+    0%, 95.8%, 100% {
+      opacity: 0;
+      transform: translate(-50%, -50%) scaleY(0.05);
+    }
+    96.6%, 97.6% {
+      opacity: 1;
+      transform: translate(-50%, -50%) scaleY(1);
+    }
+    98.4% {
+      opacity: 0;
+      transform: translate(-50%, -50%) scaleY(0.05);
+    }
+  }
+
+  /* Diskretno pomeranje usta samo dok priča */
   .lip-cue {
     position: absolute;
     left: 50%;
@@ -507,8 +568,11 @@ HTML_STRANICA = """
 </div>
 
 <div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;">
-  <img id="avatarImg" src="/avatar_girl.jpg" alt="Avatar">
-  <div class="lip-cue" aria-hidden="true"></div>
+  <div id="avatarStage">
+    <img id="avatarImg" src="/avatar_girl.jpg" alt="Avatar">
+    <div class="blink-overlay" aria-hidden="true"></div>
+    <div class="lip-cue" aria-hidden="true"></div>
+  </div>
   <div class="voice-wave" aria-hidden="true">
     <span></span><span></span><span></span><span></span><span></span>
   </div>

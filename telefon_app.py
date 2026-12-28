@@ -228,11 +228,11 @@ HTML_STRANICA = """
   .lang-native { font-size: 13px; font-weight: 400; opacity: 0.9; margin-top: 3px; }
   .lang-hint { font-size: 11px; opacity: 0.75; margin-top: 4px; }
 
-  /* Dugačko dugme za okretanje/zamenu jezika ispod oba polja */
+  /* Red 1: dugačko dugme za zamenu jezika */
   .swap-bar-btn {
     width: 100%;
     height: 40px;
-    margin-bottom: 12px;
+    margin-bottom: 8px;
     border-radius: 12px;
     border: 1px solid #475569;
     background: #1e293b;
@@ -247,6 +247,28 @@ HTML_STRANICA = """
   }
   .swap-bar-btn:active { background: #334155; transform: scale(0.98); }
 
+  /* Red 2: deljenje levo, kamera desno */
+  .media-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .media-btn {
+    flex: 1;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #f8fafc;
+    font-size: 19px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s, transform 0.1s;
+  }
+  .media-btn:active { background: #334155; transform: scale(0.98); }
+
   .chat-box { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; }
   .bubble { padding: 13px 15px; border-radius: 16px; line-height: 1.4; font-size: 17px; word-break: break-word; }
   .src { background: #1e293b; color: #e2e8f0; align-self: flex-start; max-width: 90%; cursor: pointer; }
@@ -256,11 +278,39 @@ HTML_STRANICA = """
   .speak-btn:active { transform: scale(0.95); opacity: 0.8; }
   .edit-hint { font-size: 11px; color: #64748b; margin-top: 4px; }
 
-  .status { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 8px; min-height: 18px; }
-  .controls { display: flex; gap: 8px; align-items: center; justify-content: center; padding-bottom: 6px; }
-  .mic-btn { flex: 1; height: 60px; border-radius: 30px; border: none; background: #22c55e; color: #052e16; font-size: 19px; font-weight: 700; cursor: pointer; transition: 0.2s; }
+  .status { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 6px; min-height: 18px; }
+
+  /* Red 3: zvuk i tekstualni unos */
+  .text-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  /* Red 4: maska, korpa i ogromno zeleno TALK dugme */
+  .controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    padding-bottom: 6px;
+  }
+  .mic-btn {
+    flex: 1;
+    min-width: 0;
+    height: 70px;
+    border-radius: 35px;
+    border: none;
+    background: #22c55e;
+    color: #052e16;
+    font-size: 22px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: 0.2s;
+  }
   .mic-btn.recording { background: #ef4444; color: white; animation: pulse 1.2s infinite; }
-  .icon-btn { width: 50px; height: 50px; border-radius: 25px; border: none; background: #334155; color: #f8fafc; font-size: 20px; cursor: pointer; flex-shrink: 0; }
+  .icon-btn { width: 52px; height: 52px; border-radius: 26px; border: none; background: #334155; color: #f8fafc; font-size: 20px; cursor: pointer; flex-shrink: 0; }
   .icon-btn:active { background: #475569; transform: scale(0.95); }
   .icon-btn.avatar-on { background: #16a34a; color: #ffffff; }
   @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.72; } 100% { opacity: 1; } }
@@ -311,26 +361,36 @@ HTML_STRANICA = """
 
 <div class="chat-box" id="chatBox"></div>
 <div class="status" id="status">Ready. Tap TALK to speak.</div>
+
+<!-- Red 1: zamena jezika -->
 <button class="swap-bar-btn" onclick="zameniJezike()" title="Swap languages">⇄</button>
-<div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+
+<!-- Red 2: deljenje levo, kamera desno -->
+<div class="media-row">
+  <button class="media-btn" type="button" onclick="podeliAplikaciju()" title="Share app">📤</button>
+  <button class="media-btn" type="button" onclick="document.getElementById('imgMenu').style.display='flex'" title="Camera or Gallery">📷</button>
+</div>
+
+<!-- Red 3: zvuk i tekstualni unos -->
+<div class="text-row">
   <button class="icon-btn" id="muteBtn" onclick="toggleMute()" title="Mute/Unmute" style="flex-shrink:0;">🔊</button>
   <input id="volSlider" type="range" min="0" max="1" step="0.1" value="1" oninput="promeniJacinu(this.value)" title="Volume" style="width:68px; accent-color:#22c55e; flex-shrink:0;">
-  <input id="manualTextInput" type="text" placeholder="Type text to translate..." onkeydown="if(event.key==='Enter') posaljiTekst()" style="flex:1; padding:12px 14px; border-radius:20px; border:none; background:#1e293b; color:white; font-size:15px; outline:none;">
+  <input id="manualTextInput" type="text" placeholder="Type text to translate..." onkeydown="if(event.key==='Enter') posaljiTekst()" style="flex:1; min-width:0; padding:12px 14px; border-radius:20px; border:none; background:#1e293b; color:white; font-size:15px; outline:none;">
   <button onclick="posaljiTekst()" style="width:44px; height:44px; border-radius:50%; border:none; background:#22c55e; color:#052e16; font-size:18px; flex-shrink:0;">➤</button>
 </div>
 
+<!-- Red 4: maska, korpa i ogromno TALK dugme -->
 <div class="controls">
   <button class="icon-btn" id="avatarToggleBtn" type="button" onclick="toggleAvatarEnabled()" title="Toggle Avatar">🎭</button>
-  <button class="icon-btn" onclick="novaPrica()" title="Clear history">🗑️</button>
-  <button class="icon-btn" onclick="podeliAplikaciju()" title="Share app">📤</button>
-  <button class="icon-btn" onclick="document.getElementById('imgMenu').style.display='flex'" title="Camera or Gallery">📷</button>
-  <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="posaljiSliku(this); document.getElementById('imgMenu').style.display='none';">
-  <input type="file" id="galleryInput" accept="image/*" style="display:none" onchange="posaljiSliku(this); document.getElementById('imgMenu').style.display='none';">
-  <div id="imgMenu" onclick="this.style.display='none'" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.65); z-index:9999; align-items:center; justify-content:center; gap:15px;">
-    <button onclick="event.stopPropagation(); document.getElementById('cameraInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#16a34a; color:white;">📷 Kamera</button>
-    <button onclick="event.stopPropagation(); document.getElementById('galleryInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#2563eb; color:white;">🖼️ Galerija</button>
-  </div>
+  <button class="icon-btn" type="button" onclick="novaPrica()" title="Clear history">🗑️</button>
   <button class="mic-btn" id="micBtn" onclick="toggleSnimanje()">🎤 TALK</button>
+</div>
+
+<input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="posaljiSliku(this); document.getElementById('imgMenu').style.display='none';">
+<input type="file" id="galleryInput" accept="image/*" style="display:none" onchange="posaljiSliku(this); document.getElementById('imgMenu').style.display='none';">
+<div id="imgMenu" onclick="this.style.display='none'" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.65); z-index:9999; align-items:center; justify-content:center; gap:15px;">
+  <button onclick="event.stopPropagation(); document.getElementById('cameraInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#16a34a; color:white;">📷 Kamera</button>
+  <button onclick="event.stopPropagation(); document.getElementById('galleryInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#2563eb; color:white;">🖼️ Galerija</button>
 </div>
 
 <div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden;">

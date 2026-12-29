@@ -1081,6 +1081,7 @@ def translate_image():
         odgovor_prevod = pozovi_gemini(
             f"Translate into natural, fluent, idiomatic {dst} as used by native speakers worldwide. "
             f"Preserve exact meaning without inventing verbs or actions not in the source. "
+            f"For Serbian, use Latin script unless Cyrillic is explicitly requested. "
             f"Native script only (for Hindi, Devanagari only). Output ONLY the translation.\n\n{tekst}"
         )
         return jsonify({
@@ -1109,8 +1110,9 @@ def translate_text():
         odgovor = pozovi_gemini(
             f"You are an expert human interpreter for global spoken, travel, and executive conversations. "
             f"Silently fix obvious speech-to-text typos, missing punctuation, and accidental mid-sentence capitalization. "
-            f"For short confirmations or elliptical replies (such as 'yes I do' without a verb), use the natural idiomatic equivalent in {dst} without inventing unrelated actions like 'work' or 'do' as a job. "
+            f"For standalone elliptical replies like 'yes I do' or 'yes I am', translate strictly as a neutral confirmation in {dst} (for example, 'Da.' or 'Da, govorim.' in Serbian) — never guess 'imam' or 'radim'. "
             f"Apply natural bidirectional phrasing across all languages, including English, French, Spanish, German, and Serbian. "
+            f"For Serbian, always use Latin script unless Cyrillic is explicitly requested. "
             f"Keep domain terms consistent in {dst} (for example, in Hindi use 'पैलेट' for pallet, never 'फलेटे'). "
             f"Translate from {src} to natural, concise, everyday {dst} strictly in native script. Output ONLY the translation.\n\n{tekst}"
         )

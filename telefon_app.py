@@ -565,17 +565,17 @@ LANGUAGES = [
 ]
 
 def pozovi_gemini(contents):
-    deadline = time.monotonic() + REQUEST_TIMEOUT_SEC
-    for pokusaj in range(3):
+    deadline = time.monotonic() + min(REQUEST_TIMEOUT_SEC, 12)
+    for pokusaj in range(2):
         try:
             return client.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=contents,
-                config=types.GenerateContentConfig(http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_SEC * 1000))
+                config=types.GenerateContentConfig(http_options=types.HttpOptions(timeout=12000))
             )
         except Exception as e:
-            if pokusaj < 2 and time.monotonic() < deadline and ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)):
-                time.sleep(1.2)
+            if pokusaj < 1 and time.monotonic() < deadline and ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)):
+                time.sleep(0.35)
                 continue
             raise e
 
@@ -783,6 +783,13 @@ HTML_STRANICA = """
   let aktivnaStrana = "src", utisano = false, jacinaZvuka = 1.0;
   const SILENCE_TO_TRANSLATE_MS = 1000;
 
+  const QUICK_CACHE = {
+    "English (UK)|Spanish|yes i do": "Sí",
+    "English (UK)|French|yes i do": "Oui",
+    "English (UK)|German|yes i do": "Ja",
+    "English (UK)|Serbian|yes i do": "Da."
+  };
+
   let shownWarn15 = false, shownWarn5 = false;
 
   function obezbediInstallId() {
@@ -955,7 +962,46 @@ HTML_STRANICA = """
   async function novaPrica() { document.getElementById("chatBox").innerHTML = ""; document.getElementById("status").innerText = "Cleared."; stopTtsWatch(); setAvatarSpeaking(false); await guardedFetch("/reset", { method: "POST" }); }
   async function podeliAplikaciju() { if (navigator.share) { try { await navigator.share({ title: "Live Translator AI", url: window.location.href }); } catch (_) {} } }
   function dodajPoruku(tekst, klasa, jezik = null) { const div = document.createElement("div"); div.className = "bubble " + klasa; const span = document.createElement("div"); span.innerText = tekst; div.appendChild(span); if (klasa === "src" && !tekst.startsWith("📷 ")) { const h = document.createElement("div"); h.className = "edit-hint"; h.innerText = "Tap to edit word"; div.appendChild(h); div.onclick = async () => { ocistiTajmer(); const n = prompt("Edit text:", span.innerText); if (n && n.trim() && n.trim() !== span.innerText) { span.innerText = n.trim(); await prevediIProcitaj(n.trim(), srcLang, dstLang, false); } }; } if (klasa === "dst" && jezik) { const b = document.createElement("button"); b.className = "speak-btn"; b.innerHTML = "🔊 Listen again"; b.onclick = () => procitaj(tekst, jezik); div.appendChild(b); } const box = document.getElementById("chatBox"); box.appendChild(div); box.scrollTop = box.scrollHeight; }
-  function procitaj(tekst, jezik, onDone = null) { if (utisano || jacinaZvuka <= 0 || !("speechSynthesis" in window)) { stopTtsWatch(); setAvatarSpeaking(false); if (onDone) onDone(); return; } try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(tekst); u.lang = nadjiKod(jezik); u.volume = jacinaZvuka; u.onstart = () => { setAvatarSpeaking(true); startTtsWatch(); }; u.onend = u.onerror = () => { stopTtsWatch(); setAvatarSpeaking(false); if (onDone) onDone(); }; window.speechSynthesis.speak(u); startTtsWatch(); } catch (_) { stopTtsWatch(); setAvatarSpeaking(false); if (onDone) onDone(); } }
+  function procitaj(tekst, jezik, onDone = null) {
+    const cist = (tekst || "").trim();
+    if (!cist || utisano || jacinaZvuka <= 0 || !("speechSynthesis" in window)) {
+      stopTtsWatch();
+      setAvatarSpeaking(false);
+      if (onDone) onDone();
+      return;
+    }
+    try {
+      const synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending) synth.cancel();
+
+      const u = new SpeechSynthesisUtterance(cist);
+      u.lang = nadjiKod(jezik);
+      u.volume = jacinaZvuka;
+      u.rate = 1.05;
+
+      let zavrseno = false;
+      const kraj = () => {
+        if (zavrseno) return;
+        zavrseno = true;
+        stopTtsWatch();
+        setAvatarSpeaking(false);
+        if (onDone) onDone();
+      };
+
+      u.onstart = () => { setAvatarSpeaking(true); startTtsWatch(); };
+      u.onend = kraj;
+      u.onerror = kraj;
+
+      setAvatarSpeaking(true);
+      synth.speak(u);
+      if (synth.paused) synth.resume();
+      startTtsWatch();
+    } catch (_) {
+      stopTtsWatch();
+      setAvatarSpeaking(false);
+      if (onDone) onDone();
+    }
+  }
   function ocistiTajmer() { if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; } }
   function ukloniLivePreview() { if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble); liveBubble = null; }
   function azurirajLivePreview(tekst) { if (!tekst) return ukloniLivePreview(); const box = document.getElementById("chatBox"); if (!liveBubble) { liveBubble = document.createElement("div"); liveBubble.className = "bubble src live-preview"; box.appendChild(liveBubble); } liveBubble.innerText = tekst; box.scrollTop = box.scrollHeight; }
@@ -972,6 +1018,15 @@ HTML_STRANICA = """
     const status = document.getElementById("status");
     status.innerText = "Translating...";
     if (dodajIzvor) dodajPoruku(cist, "src");
+    const kKey = `${izvorJezik}|${ciljniJezik}|${cist.toLowerCase()}`;
+    if (QUICK_CACHE[kKey]) {
+      const prevod = QUICK_CACHE[kKey];
+      dodajPoruku(prevod, "dst", ciljniJezik);
+      status.innerText = "Speaking...";
+      procitaj(prevod, ciljniJezik, () => { status.innerText = "Done."; });
+      obradjujemPrevod = false;
+      return;
+    }
     try {
       const res = await guardedFetch("/translate_text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: cist, src: izvorJezik, dst: ciljniJezik }) });
       const data = await res.json();
@@ -1108,13 +1163,10 @@ def translate_text():
         return jsonify({"error": "Invalid text length."}), 400
     try:
         odgovor = pozovi_gemini(
-            f"You are an expert human interpreter for global spoken, travel, and executive conversations. "
-            f"Silently fix obvious speech-to-text typos, missing punctuation, and accidental mid-sentence capitalization. "
-            f"For standalone elliptical replies like 'yes I do' or 'yes I am', translate strictly as a neutral confirmation in {dst} (for example, 'Da.' or 'Da, govorim.' in Serbian) — never guess 'imam' or 'radim'. "
-            f"Apply natural bidirectional phrasing across all languages, including English, French, Spanish, German, and Serbian. "
-            f"For Serbian, always use Latin script unless Cyrillic is explicitly requested. "
-            f"Keep domain terms consistent in {dst} (for example, in Hindi use 'पैलेट' for pallet, never 'फलेटे'). "
-            f"Translate from {src} to natural, concise, everyday {dst} strictly in native script. Output ONLY the translation.\n\n{tekst}"
+            f"Concise interpreter from {src} to {dst}. Fix obvious STT typos. "
+            f"For 'yes I do'/'yes I am', output neutral confirmation only (never 'imam'/'radim'). "
+            f"Serbian: Latin unless Cyrillic asked. Hindi: Devanagari ('पैलेट' for pallet). "
+            f"Output ONLY the translation.\n\n{tekst}"
         )
         q_state = _read_quota_state(client_hash)
         return jsonify({

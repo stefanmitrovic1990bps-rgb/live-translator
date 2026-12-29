@@ -5,6 +5,7 @@ import hmac
 import hashlib
 import base64
 import sqlite3
+import threading
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from collections import defaultdict, deque
@@ -12,74 +13,53 @@ from flask import Flask, request, jsonify, render_template_string, send_from_dir
 from google import genai
 from google.genai import types
 
-# API ključ se čita iz bezbednih podešavanja servera (Environment Variables)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# Tajni ključevi iz okruženja (bez čuvanja glasova i prepiski)
 APP_SECRET = os.environ.get("APP_SECRET") or os.urandom(32).hex()
 TRIAL_SALT = os.environ.get("TRIAL_SALT") or APP_SECRET
 TOKEN_TTL_SECONDS = int(os.environ.get("TOKEN_TTL_SECONDS", "900"))
 ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
-# Vremenska zona za dnevni reset (ponoć u Beogradu)
 RESET_TZ_NAME = os.environ.get("RESET_TZ", "Europe/Belgrade")
 try:
     RESET_TZ = ZoneInfo(RESET_TZ_NAME)
 except Exception:
     RESET_TZ = ZoneInfo("UTC")
 
-# Dnevni besplatni limit u sekundama (900s = 15 min, resetuje se u ponoć)
 FREE_TRIAL_SECONDS = int(os.environ.get("FREE_TRIAL_SECONDS", "900"))
 EST_SEC_PER_TEXT_REQ = 6
 EST_SEC_PER_IMAGE_REQ = 12
 TRIAL_DB_PATH = os.environ.get("TRIAL_DB_PATH", "trial_usage.sqlite3")
 
-# Opciona Play Integrity / app-gate zaštita (isključeno dok ne povežeš Android omotač)
 REQUIRE_PLAY_INTEGRITY = os.environ.get("REQUIRE_PLAY_INTEGRITY", "0").strip().lower() in {"1", "true", "yes"}
 PLAY_GATE_KEY = os.environ.get("PLAY_GATE_KEY", "").strip()
 
-# Pragovi upozorenja za kupljene sate (u sekundama)
 WARN_15M_SECONDS = 15 * 60
 WARN_5M_SECONDS = 5 * 60
 
-# Paketi za prikaz (prava naplata ide preko Google Play Billing-a na Androidu)
 PACKAGES = [
     {"id": "pack_1h", "hours": 1, "price_eur": "2.99", "per_hour_eur": "2.99", "label": "1 hour"},
     {"id": "pack_5h", "hours": 5, "price_eur": "11.99", "per_hour_eur": "2.40", "label": "5 hours"},
     {"id": "pack_10h", "hours": 10, "price_eur": "19.99", "per_hour_eur": "2.00", "label": "10 hours"},
 ]
 
-# Limiti zaštite od zloupotrebe i nenamernog trošenja kvote
 MAX_TEXT_CHARS = 1500
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 ALLOWED_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
 RATE_LIMIT_WINDOW_SEC = 60
 MAX_REQ_PER_IP_PER_MIN = 45
 MAX_REQ_PER_TOKEN_PER_MIN = 35
-REQUEST_TIMEOUT_SEC = 20
+REQUEST_TIMEOUT_SEC = 12
 REPLAY_WINDOW_SEC = 120
 
-# Samo kratkotrajni brojači u RAM-u (NE čuvaju nikakav tekst, glas ni prepisku)
 _ip_hits = defaultdict(deque)
 _token_hits = defaultdict(deque)
 _used_nonces = {}
 
-# Kratkotrajni server-side keš prevoda (bez ličnih podataka, ograničene veličine)
 _PHRASE_CACHE = {}
 _PHRASE_CACHE_MAX = 4000
 
-# 39 prioritetnih jezika/tržišta (uključujući Singapore mapiranje)
-PRIORITY_LANGUAGES = [
-    "English (UK)", "English (US)", "English (AU)", "Singapore", "German", "French", "Spanish",
-    "Italian", "Portuguese", "Serbian", "Croatian", "Bosnian", "Montenegrin", "Macedonian",
-    "Bulgarian", "Slovenian", "Russian", "Ukrainian", "Dutch", "Polish", "Czech", "Slovak",
-    "Hungarian", "Romanian", "Greek", "Turkish", "Arabic", "Persian", "Hebrew",
-    "Chinese (Mandarin)", "Chinese (Cantonese)", "Hindi", "Japanese", "Korean", "Vietnamese",
-    "Thai", "Indonesian", "Malay", "Swedish", "Norwegian", "Danish", "Finnish",
-]
-
-# Unapred pripremljeni prevodi najčešćih fraza za ključne jezike (uključujući WC/toalet i komande)
 PRELOADED_PHRASES = {
     ("English (UK)", "French", "let's go"): "Allons-y !",
     ("English (UK)", "French", "idemo"): "Allons-y !",
@@ -145,7 +125,6 @@ def _cache_set(src: str, dst: str, text: str, translated: str):
     if not translated:
         return
     if len(_PHRASE_CACHE) >= _PHRASE_CACHE_MAX:
-        # Ukloni najstarije unose (osim unapred pripremljenih)
         removable = [k for k in _PHRASE_CACHE if k not in PRELOADED_PHRASES]
         for k in removable[:500]:
             _PHRASE_CACHE.pop(k, None)
@@ -153,6 +132,19 @@ def _cache_set(src: str, dst: str, text: str, translated: str):
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_IMAGE_BYTES + 64 * 1024
+
+_db_lock = threading.Lock()
+_db_local = threading.local()
+
+def _get_db_conn() -> sqlite3.Connection:
+    conn = getattr(_db_local, "conn", None)
+    if conn is None:
+        conn = sqlite3.connect(TRIAL_DB_PATH, timeout=10.0, check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA temp_store=MEMORY;")
+        _db_local.conn = conn
+    return conn
 
 def _current_day_key() -> str:
     return datetime.now(RESET_TZ).strftime("%Y-%m-%d")
@@ -163,8 +155,8 @@ def _seconds_until_midnight() -> int:
     return max(1, int((next_midnight - now_dt).total_seconds()))
 
 def _init_trial_db():
-    conn = sqlite3.connect(TRIAL_DB_PATH)
-    try:
+    with _db_lock:
+        conn = _get_db_conn()
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS trial_quotas (
@@ -182,8 +174,6 @@ def _init_trial_db():
         if "paid_seconds" not in cols:
             conn.execute("ALTER TABLE trial_quotas ADD COLUMN paid_seconds INTEGER NOT NULL DEFAULT 0")
         conn.commit()
-    finally:
-        conn.close()
 
 _init_trial_db()
 
@@ -225,8 +215,8 @@ def _quota_payload(free_remaining: int, paid_remaining: int) -> dict:
 def _check_and_consume_trial(client_hash: str, add_seconds: int) -> tuple[bool, dict]:
     now = int(time.time())
     day_key = _current_day_key()
-    conn = sqlite3.connect(TRIAL_DB_PATH)
-    try:
+    with _db_lock:
+        conn = _get_db_conn()
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         row = cur.execute(
@@ -276,16 +266,14 @@ def _check_and_consume_trial(client_hash: str, add_seconds: int) -> tuple[bool, 
         )
         conn.commit()
         return True, _quota_payload(max(0, FREE_TRIAL_SECONDS - new_used), new_paid)
-    finally:
-        conn.close()
 
 def _refund_trial(client_hash: str, refund_seconds: int):
     if not client_hash or refund_seconds <= 0:
         return
     now = int(time.time())
     day_key = _current_day_key()
-    conn = sqlite3.connect(TRIAL_DB_PATH)
-    try:
+    with _db_lock:
+        conn = _get_db_conn()
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         row = cur.execute(
@@ -302,15 +290,13 @@ def _refund_trial(client_hash: str, refund_seconds: int):
                 (day_key, new_used, paid, now, client_hash)
             )
         conn.commit()
-    finally:
-        conn.close()
 
 def _read_quota_state(client_hash: str | None) -> dict:
     if not client_hash:
         return _quota_payload(FREE_TRIAL_SECONDS, 0)
     day_key = _current_day_key()
-    conn = sqlite3.connect(TRIAL_DB_PATH)
-    try:
+    with _db_lock:
+        conn = _get_db_conn()
         row = conn.execute(
             "SELECT day_key, used_seconds, paid_seconds FROM trial_quotas WHERE id_hash = ?",
             (client_hash,)
@@ -321,8 +307,6 @@ def _read_quota_state(client_hash: str | None) -> dict:
         used = int(row[1]) if db_day == day_key else 0
         paid = int(row[2])
         return _quota_payload(max(0, FREE_TRIAL_SECONDS - used), paid)
-    finally:
-        conn.close()
 
 def _issue_session_token() -> str:
     exp = int(time.time()) + TOKEN_TTL_SECONDS
@@ -652,20 +636,34 @@ LANGUAGES = [
     ("Yiddish", "yi", "ייִדיש", "jidis"),
 ]
 
-def pozovi_gemini(contents):
-    deadline = time.monotonic() + min(REQUEST_TIMEOUT_SEC, 12)
-    for pokusaj in range(2):
-        try:
+def _fast_config(timeout_ms: int):
+    try:
+        return types.GenerateContentConfig(
+            http_options=types.HttpOptions(timeout=timeout_ms),
+            thinking_config=types.ThinkingConfig(thinking_budget=0),
+        )
+    except Exception:
+        return types.GenerateContentConfig(
+            http_options=types.HttpOptions(timeout=timeout_ms)
+        )
+
+def pozovi_gemini(contents, timeout_ms: int = 8000):
+    cfg = _fast_config(timeout_ms)
+    try:
+        return client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=contents,
+            config=cfg,
+        )
+    except Exception as e:
+        if "503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e):
+            time.sleep(0.2)
             return client.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=contents,
-                config=types.GenerateContentConfig(http_options=types.HttpOptions(timeout=12000))
+                config=cfg,
             )
-        except Exception as e:
-            if pokusaj < 1 and time.monotonic() < deadline and ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)):
-                time.sleep(0.35)
-                continue
-            raise e
+        raise e
 
 HTML_STRANICA = """
 <!DOCTYPE html>
@@ -1006,7 +1004,6 @@ HTML_STRANICA = """
   }
   function zatvoriPaywall() { document.getElementById("paywallModal").classList.remove("open"); }
 
-  // Avatar stanje + prevlačenje i vraćanje pozicije
   let avatarEnabled = false, avatarExpanded = false, avatarSpeakingActive = false, wakeLockSentinel = null, ttsWatchTimer = null, avatarCustomPos = null;
   function loadAvatarPos() { try { const p = JSON.parse(localStorage.getItem("avatar_pos") || "null"); return p && typeof p.left === "number" && typeof p.top === "number" ? p : null; } catch (_) { return null; } }
   function saveAvatarPos(pos) { try { if (pos) localStorage.setItem("avatar_pos", JSON.stringify(pos)); else localStorage.removeItem("avatar_pos"); } catch (_) {} }
@@ -1125,12 +1122,12 @@ HTML_STRANICA = """
     }
     try {
       const synth = window.speechSynthesis;
-      if (synth.speaking || synth.pending) synth.cancel();
+      if (synth.speaking) synth.cancel();
 
       const u = new SpeechSynthesisUtterance(cist);
       u.lang = nadjiKod(jezik);
       u.volume = jacinaZvuka;
-      u.rate = 1.05;
+      u.rate = 1.08;
 
       let zavrseno = false;
       const kraj = () => {
@@ -1227,7 +1224,7 @@ HTML_STRANICA = """
       zavrsavaSe = false;
     }
   }
-  function ugasiSve(poruka = "Stopped.") { snimam = false; zavrsavaSe = false; ocistiTajmer(); finalTranscript = ""; interimTranscript = ""; ukloniLivePreview(); if (recognition) { const rec = recognition; recognition = null; rec.onresult = null; rec.onend = null; rec.onerror = null; try { rec.abort(); } catch (_) {} } stopTtsWatch(); setAvatarSpeaking(false); try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {} postaviDugmeTalk(); document.getElementById("status").innerText = poruka; }
+  function ugasiSve(poruka = "Stopped.") { snimam = false; zavrsavaSe = false; ocistiTajmer(); finalTranscript = ""; interimTranscript = ""; ukloniLivePreview(); if (recognition) { const rec = recognition; recognition = null; rec.onresult = null; rec.onend = null; rec.onerror = null; try { rec.abort(); } catch (_) {} } stopTtsWatch(); setAvatarSpeaking(false); try { if (window.speechSynthesis && window.speechSynthesis.speaking) window.speechSynthesis.cancel(); } catch (_) {} postaviDugmeTalk(); document.getElementById("status").innerText = poruka; }
   async function pokreniSlusanje() { if (!SpeechRecognition) return; ugasiSve("Starting microphone..."); finalTranscript = ""; interimTranscript = ""; snimam = true; postaviDugmeStop(); recognition = new SpeechRecognition(); recognition.lang = nadjiKod(srcLang); recognition.interimResults = true; recognition.onresult = (e) => { const t = e.results[e.results.length - 1][0].transcript.trim(); finalTranscript = t; azurirajLivePreview(t); ocistiTajmer(); silenceTimer = setTimeout(zavrsiIZapocniPrevod, SILENCE_TO_TRANSLATE_MS); }; recognition.onend = () => { if (snimam && !zavrsavaSe) zavrsiIZapocniPrevod(); }; recognition.start(); }
   async function toggleSnimanje() { if (!snimam) await pokreniSlusanje(); else await zavrsiIZapocniPrevod(); }
   document.addEventListener("visibilitychange", () => { if (document.hidden) ugasiSve("Paused."); else syncAvatarVideos(); });
@@ -1294,8 +1291,7 @@ HTML_STRANICA = """
       if (prevod) {
         dodajPoruku(prevod, "dst", dstLang);
         status.innerText = "Done.";
-        obradiUpozorenja(data);
-        procitaj(prevod, dstLang);
+        procitaj(prevod, dstLang, () => obradiUpozorenja(data));
       } else {
         status.innerText = "No translation.";
       }
@@ -1306,7 +1302,7 @@ HTML_STRANICA = """
     }
   }
   async function posaljiTekst() { const i = document.getElementById("manualTextInput"); const t = i.value.trim(); if (!t) return; i.value = ""; await prevediIProcitaj(t, srcLang, dstLang, true); }
-  function toggleMute() { utisano = !utisano; document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊"; if (utisano) { stopTtsWatch(); setAvatarSpeaking(false); if (window.speechSynthesis) window.speechSynthesis.cancel(); } else syncAvatarVideos(); }
+  function toggleMute() { utisano = !utisano; document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊"; if (utisano) { stopTtsWatch(); setAvatarSpeaking(false); if (window.speechSynthesis && window.speechSynthesis.speaking) window.speechSynthesis.cancel(); } else syncAvatarVideos(); }
   function promeniJacinu(v) { jacinaZvuka = parseFloat(v); utisano = (jacinaZvuka === 0); document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊"; }
 
   osveziEkran();
@@ -1351,7 +1347,6 @@ def translate_image():
         _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
         return jsonify({"error": "Invalid or oversized image."}), 413
     try:
-        deadline = time.monotonic() + 26
         contents = [
             types.Part.from_bytes(data=image_bytes, mime_type=mime),
             f"Extract all visible text from this image accurately, then translate it into natural, fluent, idiomatic {dst} as used by native speakers worldwide. "
@@ -1361,21 +1356,7 @@ def translate_image():
             f"If there is no readable text in the image, reply ONLY with EMPTY. "
             f"Otherwise reply EXACTLY in this format:\nORIGINAL:\n<extracted text>\n<<<TRANSLATION>>>\n<translated text>"
         ]
-        odgovor = None
-        for pokusaj in range(2):
-            rem_ms = max(5000, min(20000, int((deadline - time.monotonic()) * 1000)))
-            try:
-                odgovor = client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=contents,
-                    config=types.GenerateContentConfig(http_options=types.HttpOptions(timeout=rem_ms))
-                )
-                break
-            except Exception as e:
-                if pokusaj < 1 and time.monotonic() + 5 < deadline and ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)):
-                    time.sleep(0.35)
-                    continue
-                raise e
+        odgovor = pozovi_gemini(contents, timeout_ms=16000)
         raw = (odgovor.text or "").strip() if odgovor else ""
         q_state = _read_quota_state(client_hash)
         if not raw or raw.upper() == "EMPTY":
@@ -1393,7 +1374,8 @@ def translate_image():
             f"Translate into natural, fluent, idiomatic {dst} as used by native speakers worldwide. "
             f"Preserve exact meaning without inventing verbs or actions not in the source. "
             f"For Serbian, use Latin script unless Cyrillic is explicitly requested. "
-            f"Native script only (for Hindi, Devanagari only). Output ONLY the translation.\n\n{tekst}"
+            f"Native script only (for Hindi, Devanagari only). Output ONLY the translation.\n\n{tekst}",
+            timeout_ms=10000
         )
         return jsonify({
             "original": tekst,
@@ -1429,7 +1411,8 @@ def translate_text():
             f"For 'yes I do'/'yes I am', output neutral confirmation only (never 'imam'/'radim'). "
             f"For 'let's go' in French output 'Allons-y !'. "
             f"For transfer/reload commands ('pretovariti', 'prebaciti na drugu paletu'), use natural transfer/relocate phrasing in {dst_rule}, not 'load again'. "
-            f"Serbian: Latin unless Cyrillic asked. Hindi: Devanagari ('पैलेट' for pallet).\n\n{tekst}"
+            f"Serbian: Latin unless Cyrillic asked. Hindi: Devanagari ('पैलेट' for pallet).\n\n{tekst}",
+            timeout_ms=8000
         )
         prevod = (odgovor.text or "").strip()
         if prevod:

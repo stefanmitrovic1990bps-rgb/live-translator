@@ -735,12 +735,14 @@ HTML_STRANICA = """
   }
 
   .chat-box { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; }
-  .bubble { padding: 13px 15px; border-radius: 16px; line-height: 1.4; font-size: 17px; word-break: break-word; }
+  .bubble { padding: 13px 15px; border-radius: 16px; line-height: 1.4; font-size: 17px; word-break: break-word; position: relative; }
   .src { background: #1e293b; color: #e2e8f0; align-self: flex-start; max-width: 90%; cursor: pointer; }
   .src.live-preview { border: 1px dashed #38bdf8; color: #bae6fd; font-style: italic; }
   .dst { background: #065f46; color: #ecfdf5; align-self: flex-end; max-width: 90%; font-weight: 500; }
   .speak-btn { background: transparent; border: none; color: #a7f3d0; font-size: 14px; cursor: pointer; padding: 6px 0 0 0; margin-top: 4px; display: inline-flex; align-items: center; gap: 6px; }
   .edit-hint { font-size: 11px; color: #64748b; margin-top: 4px; }
+  .bubble:not(.live-preview) { padding-right: 42px; }
+  .copy-btn { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 8px; border: none; background: rgba(255,255,255,0.12); color: #e2e8f0; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
 
   .status { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 6px; min-height: 18px; }
   .text-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -818,8 +820,8 @@ HTML_STRANICA = """
 <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="posaljiSliku(this); document.getElementById('imgMenu').style.display='none';">
 <input type="file" id="galleryInput" accept="image/*" style="display:none" onchange="posaljiSliku(this); document.getElementById('imgMenu').style.display='none';">
 <div id="imgMenu" onclick="this.style.display='none'" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.65); z-index:9999; align-items:center; justify-content:center; gap:15px;">
-  <button onclick="event.stopPropagation(); document.getElementById('cameraInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#16a34a; color:white;">📷 Kamera</button>
-  <button onclick="event.stopPropagation(); document.getElementById('galleryInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#2563eb; color:white;">🖼️ Galerija</button>
+  <button onclick="event.stopPropagation(); document.getElementById('cameraInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#16a34a; color:white;">📷 Camera</button>
+  <button onclick="event.stopPropagation(); document.getElementById('galleryInput').click();" style="padding:18px 24px; font-size:18px; border-radius:12px; border:none; background:#2563eb; color:white;">🖼️ Gallery</button>
 </div>
 
 <div id="videoAssistant" style="display:none; position:fixed; top:112px; right:14px; width:88px; height:128px; border-radius:16px; border:2px solid #4b5563; background:#111827; z-index:999; overflow:hidden; touch-action:none; cursor:grab;">
@@ -1067,7 +1069,52 @@ HTML_STRANICA = """
   function filtrirajJezike() { const q = document.getElementById("searchInput").value.trim().toLowerCase(); prikaziListu(!q ? listaJezika : listaJezika.filter(i => (i[0] + " " + i[2] + " " + (i[3] || "")).toLowerCase().includes(q))); }
   async function novaPrica() { document.getElementById("chatBox").innerHTML = ""; document.getElementById("status").innerText = "Cleared."; stopTtsWatch(); setAvatarSpeaking(false); await guardedFetch("/reset", { method: "POST" }); }
   async function podeliAplikaciju() { if (navigator.share) { try { await navigator.share({ title: "Live Translator AI", url: window.location.href }); } catch (_) {} } }
-  function dodajPoruku(tekst, klasa, jezik = null) { const div = document.createElement("div"); div.className = "bubble " + klasa; const span = document.createElement("div"); span.innerText = tekst; div.appendChild(span); if (klasa === "src" && !tekst.startsWith("📷 ")) { const h = document.createElement("div"); h.className = "edit-hint"; h.innerText = "Tap to edit word"; div.appendChild(h); div.onclick = async () => { ocistiTajmer(); const n = prompt("Edit text:", span.innerText); if (n && n.trim() && n.trim() !== span.innerText) { span.innerText = n.trim(); await prevediIProcitaj(n.trim(), srcLang, dstLang, false); } }; } if (klasa === "dst" && jezik) { const b = document.createElement("button"); b.className = "speak-btn"; b.innerHTML = "🔊 Listen again"; b.onclick = () => procitaj(tekst, jezik); div.appendChild(b); } const box = document.getElementById("chatBox"); box.appendChild(div); box.scrollTop = box.scrollHeight; }
+  function dodajPoruku(tekst, klasa, jezik = null) {
+    const div = document.createElement("div");
+    div.className = "bubble " + klasa;
+    const span = document.createElement("div");
+    span.innerText = tekst;
+    div.appendChild(span);
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "copy-btn";
+    copyBtn.title = "Copy message";
+    copyBtn.innerText = "📋";
+    copyBtn.onclick = async (e) => {
+      e.stopPropagation();
+      const zaKopiranje = span.innerText.replace(/^📷\\s*/, "");
+      let ok = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(zaKopiranje);
+          ok = true;
+        }
+      } catch (_) {}
+      if (!ok) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = zaKopiranje;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          ok = document.execCommand("copy");
+          document.body.removeChild(ta);
+        } catch (_) {}
+      }
+      if (ok) {
+        copyBtn.innerText = "✓";
+        setTimeout(() => { copyBtn.innerText = "📋"; }, 1200);
+      }
+    };
+    div.appendChild(copyBtn);
+    if (klasa === "src" && !tekst.startsWith("📷 ")) { const h = document.createElement("div"); h.className = "edit-hint"; h.innerText = "Tap to edit word"; div.appendChild(h); div.onclick = async () => { ocistiTajmer(); const n = prompt("Edit text:", span.innerText); if (n && n.trim() && n.trim() !== span.innerText) { span.innerText = n.trim(); await prevediIProcitaj(n.trim(), srcLang, dstLang, false); } }; }
+    if (klasa === "dst" && jezik) { const b = document.createElement("button"); b.className = "speak-btn"; b.innerHTML = "🔊 Listen again"; b.onclick = () => procitaj(tekst, jezik); div.appendChild(b); }
+    const box = document.getElementById("chatBox");
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
   function procitaj(tekst, jezik, onDone = null) {
     const cist = (tekst || "").trim();
     if (!cist || utisano || jacinaZvuka <= 0 || !("speechSynthesis" in window)) {
@@ -1186,7 +1233,78 @@ HTML_STRANICA = """
   document.addEventListener("visibilitychange", () => { if (document.hidden) ugasiSve("Paused."); else syncAvatarVideos(); });
   window.addEventListener("pagehide", () => ugasiSve("Paused."));
   window.addEventListener("pageshow", () => { ugasiSve("Ready. Tap TALK to speak."); syncAvatarVideos(); });
-  async function posaljiSliku(input) { if (!input.files || !input.files[0]) return; const status = document.getElementById("status"); status.innerText = "Reading & translating photo..."; const fd = new FormData(); fd.append("image", input.files[0]); fd.append("dst", dstLang); try { const res = await guardedFetch("/translate_image", { method: "POST", body: fd }); const data = await res.json(); if (data.error) { if (data.code === "TRIAL_EXHAUSTED") otvoriPaywall(data.packages, data.resets_in_seconds); else status.innerText = "Error: " + data.error; return; } dodajPoruku("📷 " + (data.original || "Photo text"), "src"); dodajPoruku(data.translated, "dst", dstLang); status.innerText = "Done."; obradiUpozorenja(data); procitaj(data.translated, dstLang); } finally { input.value = ""; } }
+  async function posaljiSliku(input) {
+    if (!input.files || !input.files[0]) return;
+    const status = document.getElementById("status");
+    status.innerText = "Reading & translating photo...";
+    try {
+      const file = input.files[0];
+      const slika = await new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          try {
+            const maxSide = 1600;
+            let w = img.naturalWidth || img.width;
+            let h = img.naturalHeight || img.height;
+            if (!w || !h) { resolve(file); return; }
+            if (w <= maxSide && h <= maxSide && file.size <= 1500000 && (file.type === "image/jpeg" || file.type === "image/png" || file.type === "image/webp")) {
+              resolve(file);
+              return;
+            }
+            if (w > maxSide || h > maxSide) {
+              const scale = maxSide / Math.max(w, h);
+              w = Math.max(1, Math.round(w * scale));
+              h = Math.max(1, Math.round(h * scale));
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            canvas.toBlob((blob) => resolve(blob || file), "image/jpeg", 0.85);
+          } catch (_) {
+            resolve(file);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve(file);
+        };
+        img.src = url;
+      });
+      const fd = new FormData();
+      fd.append("image", slika, (slika instanceof File && slika.name) ? slika.name : "photo.jpg");
+      fd.append("dst", dstLang);
+      const res = await guardedFetch("/translate_image", { method: "POST", body: fd });
+      let data = null;
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok || !data || data.error) {
+        if (data && data.code === "TRIAL_EXHAUSTED") otvoriPaywall(data.packages, data.resets_in_seconds);
+        else status.innerText = "Error: " + ((data && data.error) ? data.error : ("HTTP " + res.status));
+        return;
+      }
+      const orig = (data.original || "").trim();
+      const prevod = (data.translated || "").trim();
+      if (!orig && !prevod) { status.innerText = "No text found on photo."; return; }
+      dodajPoruku("📷 " + (orig || "Photo text"), "src");
+      if (prevod) {
+        dodajPoruku(prevod, "dst", dstLang);
+        status.innerText = "Done.";
+        obradiUpozorenja(data);
+        procitaj(prevod, dstLang);
+      } else {
+        status.innerText = "No translation.";
+      }
+    } catch (e) {
+      status.innerText = "Network error: " + e.message;
+    } finally {
+      input.value = "";
+    }
+  }
   async function posaljiTekst() { const i = document.getElementById("manualTextInput"); const t = i.value.trim(); if (!t) return; i.value = ""; await prevediIProcitaj(t, srcLang, dstLang, true); }
   function toggleMute() { utisano = !utisano; document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊"; if (utisano) { stopTtsWatch(); setAvatarSpeaking(false); if (window.speechSynthesis) window.speechSynthesis.cancel(); } else syncAvatarVideos(); }
   function promeniJacinu(v) { jacinaZvuka = parseFloat(v); utisano = (jacinaZvuka === 0); document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊"; }
@@ -1222,7 +1340,9 @@ def translate_image():
     if not image_file:
         _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
         return jsonify({"error": "No image file."}), 400
-    mime = (image_file.mimetype or image_file.content_type or "image/jpeg").lower()
+    mime = (image_file.mimetype or image_file.content_type or "image/jpeg").split(";", 1)[0].strip().lower()
+    if mime == "image/jpg":
+        mime = "image/jpeg"
     if mime not in ALLOWED_IMAGE_MIMES:
         _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
         return jsonify({"error": "Unsupported image type."}), 400
@@ -1231,14 +1351,44 @@ def translate_image():
         _refund_trial(client_hash, EST_SEC_PER_IMAGE_REQ)
         return jsonify({"error": "Invalid or oversized image."}), 413
     try:
-        odgovor_ocr = pozovi_gemini([
+        deadline = time.monotonic() + 26
+        contents = [
             types.Part.from_bytes(data=image_bytes, mime_type=mime),
-            "Extract all visible text from this image accurately. Return ONLY the extracted text, nothing else."
-        ])
-        tekst = (odgovor_ocr.text or "").strip()[:MAX_TEXT_CHARS]
+            f"Extract all visible text from this image accurately, then translate it into natural, fluent, idiomatic {dst} as used by native speakers worldwide. "
+            f"Preserve exact meaning without inventing verbs or actions not in the source. "
+            f"For Serbian, use Latin script unless Cyrillic is explicitly requested. "
+            f"Native script only (for Hindi, Devanagari only). "
+            f"If there is no readable text in the image, reply ONLY with EMPTY. "
+            f"Otherwise reply EXACTLY in this format:\nORIGINAL:\n<extracted text>\n<<<TRANSLATION>>>\n<translated text>"
+        ]
+        odgovor = None
+        for pokusaj in range(2):
+            rem_ms = max(5000, min(20000, int((deadline - time.monotonic()) * 1000)))
+            try:
+                odgovor = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=contents,
+                    config=types.GenerateContentConfig(http_options=types.HttpOptions(timeout=rem_ms))
+                )
+                break
+            except Exception as e:
+                if pokusaj < 1 and time.monotonic() + 5 < deadline and ("503" in str(e) or "UNAVAILABLE" in str(e) or "429" in str(e)):
+                    time.sleep(0.35)
+                    continue
+                raise e
+        raw = (odgovor.text or "").strip() if odgovor else ""
         q_state = _read_quota_state(client_hash)
-        if not tekst:
+        if not raw or raw.upper() == "EMPTY":
             return jsonify({"original": "", "translated": "", **q_state})
+        if "<<<TRANSLATION>>>" in raw:
+            orig_part, trans_part = raw.split("<<<TRANSLATION>>>", 1)
+            orig_part = re.sub(r"^\s*ORIGINAL:\s*", "", orig_part, count=1, flags=re.IGNORECASE).strip()
+            return jsonify({
+                "original": orig_part,
+                "translated": trans_part.strip(),
+                **q_state
+            })
+        tekst = raw[:MAX_TEXT_CHARS]
         odgovor_prevod = pozovi_gemini(
             f"Translate into natural, fluent, idiomatic {dst} as used by native speakers worldwide. "
             f"Preserve exact meaning without inventing verbs or actions not in the source. "

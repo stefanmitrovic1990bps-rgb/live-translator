@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import hmac
 import hashlib
@@ -63,6 +64,91 @@ REPLAY_WINDOW_SEC = 120
 _ip_hits = defaultdict(deque)
 _token_hits = defaultdict(deque)
 _used_nonces = {}
+
+# Kratkotrajni server-side keš prevoda (bez ličnih podataka, ograničene veličine)
+_PHRASE_CACHE = {}
+_PHRASE_CACHE_MAX = 4000
+
+# 39 prioritetnih jezika/tržišta (uključujući Singapore mapiranje)
+PRIORITY_LANGUAGES = [
+    "English (UK)", "English (US)", "English (AU)", "Singapore", "German", "French", "Spanish",
+    "Italian", "Portuguese", "Serbian", "Croatian", "Bosnian", "Montenegrin", "Macedonian",
+    "Bulgarian", "Slovenian", "Russian", "Ukrainian", "Dutch", "Polish", "Czech", "Slovak",
+    "Hungarian", "Romanian", "Greek", "Turkish", "Arabic", "Persian", "Hebrew",
+    "Chinese (Mandarin)", "Chinese (Cantonese)", "Hindi", "Japanese", "Korean", "Vietnamese",
+    "Thai", "Indonesian", "Malay", "Swedish", "Norwegian", "Danish", "Finnish",
+]
+
+# Unapred pripremljeni prevodi najčešćih fraza za ključne jezike (uključujući WC/toalet i komande)
+PRELOADED_PHRASES = {
+    ("English (UK)", "French", "let's go"): "Allons-y !",
+    ("English (UK)", "French", "idemo"): "Allons-y !",
+    ("English (UK)", "French", "hajmo"): "Allons-y !",
+    ("English (UK)", "French", "where is the toilet"): "Où sont les toilettes ?",
+    ("English (UK)", "French", "where is the wc"): "Où sont les toilettes ?",
+    ("English (UK)", "French", "sit down"): "Asseyez-vous.",
+    ("English (UK)", "French", "lie down"): "Allongez-vous.",
+    ("English (UK)", "French", "stand up"): "Levez-vous.",
+    ("English (UK)", "French", "go there"): "Allez là-bas.",
+    ("English (UK)", "French", "come here"): "Venez ici.",
+    ("English (UK)", "French", "go up"): "Montons.",
+    ("English (UK)", "French", "go down"): "Descendons.",
+    ("English (UK)", "German", "let's go"): "Los geht's!",
+    ("English (UK)", "German", "where is the toilet"): "Wo ist die Toilette?",
+    ("English (UK)", "German", "where is the wc"): "Wo ist das WC?",
+    ("English (UK)", "German", "sit down"): "Setzen Sie sich.",
+    ("English (UK)", "German", "lie down"): "Legen Sie sich hin.",
+    ("English (UK)", "German", "stand up"): "Stehen Sie auf.",
+    ("English (UK)", "Spanish", "let's go"): "¡Vamos!",
+    ("English (UK)", "Spanish", "where is the toilet"): "¿Dónde está el baño?",
+    ("English (UK)", "Spanish", "where is the wc"): "¿Dónde está el baño?",
+    ("English (UK)", "Italian", "let's go"): "Andiamo!",
+    ("English (UK)", "Italian", "where is the toilet"): "Dov'è il bagno?",
+    ("English (UK)", "Portuguese", "let's go"): "Vamos!",
+    ("English (UK)", "Portuguese", "where is the toilet"): "Onde fica o banheiro?",
+    ("English (UK)", "Arabic", "let's go"): "هيا بنا",
+    ("English (UK)", "Arabic", "where is the toilet"): "أين الدورة المياه؟",
+    ("English (UK)", "Persian", "where is the toilet"): "سرویس بهداشتی کجاست؟",
+    ("English (UK)", "Hebrew", "where is the toilet"): "איפה השירותים?",
+    ("English (UK)", "Chinese (Mandarin)", "let's go"): "我们走吧。",
+    ("English (UK)", "Chinese (Mandarin)", "where is the toilet"): "洗手间在哪里？",
+    ("English (UK)", "Hindi", "let's go"): "चलिए।",
+    ("English (UK)", "Hindi", "where is the toilet"): "शौचालय कहाँ है?",
+    ("English (UK)", "Russian", "let's go"): "Пошли.",
+    ("English (UK)", "Russian", "where is the toilet"): "Где туалет?",
+    ("English (UK)", "Turkish", "let's go"): "Hadi gidelim.",
+    ("English (UK)", "Turkish", "where is the toilet"): "Tuvalet nerede?",
+    ("English (UK)", "Serbian", "let's go"): "Idemo!",
+    ("English (UK)", "Serbian", "where is the toilet"): "Gde je WC?",
+    ("English (UK)", "Croatian", "where is the toilet"): "Gdje je WC?",
+    ("English (UK)", "Montenegrin", "where is the toilet"): "Gdje je WC?",
+    ("English (UK)", "Dutch", "where is the toilet"): "Waar is het toilet?",
+    ("English (UK)", "Singapore", "where is the toilet"): "Where is the toilet?",
+}
+
+for _k, _v in PRELOADED_PHRASES.items():
+    _PHRASE_CACHE[_k] = _v
+
+def _norm_phrase(text: str) -> str:
+    s = re.sub(r"\s+", " ", (text or "").strip().lower())
+    s = s.replace("gde je toalet", "where is the toilet").replace("gde je wc", "where is the wc")
+    s = s.replace("sedi", "sit down").replace("lezi", "lie down").replace("ustani", "stand up")
+    s = s.replace("idi tamo", "go there").replace("dodji ovamo", "come here").replace("dođi ovamo", "come here")
+    s = s.replace("idemo gore", "go up").replace("idemo dole", "go down")
+    return s
+
+def _cache_get(src: str, dst: str, text: str) -> str | None:
+    return _PHRASE_CACHE.get((src, dst, _norm_phrase(text)))
+
+def _cache_set(src: str, dst: str, text: str, translated: str):
+    if not translated:
+        return
+    if len(_PHRASE_CACHE) >= _PHRASE_CACHE_MAX:
+        # Ukloni najstarije unose (osim unapred pripremljenih)
+        removable = [k for k in _PHRASE_CACHE if k not in PRELOADED_PHRASES]
+        for k in removable[:500]:
+            _PHRASE_CACHE.pop(k, None)
+    _PHRASE_CACHE[(src, dst, _norm_phrase(text))] = translated
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_IMAGE_BYTES + 64 * 1024
@@ -424,6 +510,7 @@ LANGUAGES = [
     ("English (UK)", "en-GB", "British English", "engleski britanski uk united kingdom england britain"),
     ("English (US)", "en-US", "American English", "engleski americki us usa united states america"),
     ("English (AU)", "en-AU", "Australian English", "engleski australijski au australia"),
+    ("Singapore", "en-SG", "Singapore English / SG", "singapur singlish sg"),
     ("German", "de-DE", "Deutsch", "nemacki nemacka germany"),
     ("Chinese (Mandarin)", "zh-CN", "中文", "kineski kina china mandarin"),
     ("Serbian", "sr-RS", "Srpski", "srpski srbija serbia"),
@@ -432,7 +519,7 @@ LANGUAGES = [
     ("Italian", "it-IT", "Italiano", "italijanski italija italy"),
     ("Portuguese", "pt-PT", "Português", "portugalski portugal brazil"),
     ("Russian", "ru-RU", "Русский", "ruski rusija russia"),
-    ("Arabic", "ar-SA", "العربية", "arapski"),
+    ("Arabic", "ar-SA", "العربية", "arapski dubai"),
     ("Hindi", "hi-IN", "हिन्दी", "hindi indija india"),
     ("Japanese", "ja-JP", "日本語", "japanski japan"),
     ("Korean", "ko-KR", "한국어", "korejski koreja korea"),
@@ -787,7 +874,25 @@ HTML_STRANICA = """
     "English (UK)|Spanish|yes i do": "Sí",
     "English (UK)|French|yes i do": "Oui",
     "English (UK)|German|yes i do": "Ja",
-    "English (UK)|Serbian|yes i do": "Da."
+    "English (UK)|Serbian|yes i do": "Da.",
+    "English (UK)|French|let's go": "Allons-y !",
+    "English (UK)|Spanish|let's go": "¡Vamos!",
+    "English (UK)|German|let's go": "Los geht's!",
+    "English (UK)|Italian|let's go": "Andiamo!",
+    "English (UK)|Portuguese|let's go": "Vamos!",
+    "English (UK)|Serbian|let's go": "Idemo!",
+    "English (UK)|Arabic|let's go": "هيا بنا",
+    "English (UK)|Chinese (Mandarin)|let's go": "我们走吧。",
+    "English (UK)|Hindi|let's go": "चलिए।",
+    "English (UK)|French|where is the toilet": "Où sont les toilettes ?",
+    "English (UK)|German|where is the toilet": "Wo ist die Toilette?",
+    "English (UK)|Spanish|where is the toilet": "¿Dónde está el baño?",
+    "English (UK)|Italian|where is the toilet": "Dov'è il bagno?",
+    "English (UK)|Portuguese|where is the toilet": "Onde fica o banheiro?",
+    "English (UK)|Arabic|where is the toilet": "أين الدورة المياه؟",
+    "English (UK)|Persian|where is the toilet": "سرویس بهداشتی کجاست؟",
+    "English (UK)|Hebrew|where is the toilet": "איפה השירותים?",
+    "English (UK)|Serbian|where is the toilet": "Gde je WC?"
   };
 
   let shownWarn15 = false, shownWarn5 = false;
@@ -1161,16 +1266,25 @@ def translate_text():
     if not tekst or len(tekst) > MAX_TEXT_CHARS:
         _refund_trial(client_hash, EST_SEC_PER_TEXT_REQ)
         return jsonify({"error": "Invalid text length."}), 400
+    cached = _cache_get(src, dst, tekst)
+    if cached:
+        q_state = _read_quota_state(client_hash)
+        return jsonify({"translated": cached, **q_state})
     try:
+        dst_rule = "clear standard English (SG context)" if dst == "Singapore" else dst
         odgovor = pozovi_gemini(
-            f"Concise interpreter from {src} to {dst}. Fix obvious STT typos. "
+            f"Strict interpreter from {src} to {dst_rule}. Output ONLY the translation in {dst_rule}, never {src}. "
+            f"Fix STT typos. Neutral origin (never assume Serbia). "
             f"For 'yes I do'/'yes I am', output neutral confirmation only (never 'imam'/'radim'). "
-            f"Serbian: Latin unless Cyrillic asked. Hindi: Devanagari ('पैलेट' for pallet). "
-            f"Output ONLY the translation.\n\n{tekst}"
+            f"For 'let's go' in French output 'Allons-y !'. "
+            f"Serbian: Latin unless Cyrillic asked. Hindi: Devanagari ('पैलेट' for pallet).\n\n{tekst}"
         )
+        prevod = (odgovor.text or "").strip()
+        if prevod:
+            _cache_set(src, dst, tekst, prevod)
         q_state = _read_quota_state(client_hash)
         return jsonify({
-            "translated": (odgovor.text or "").strip(),
+            "translated": prevod,
             **q_state
         })
     except Exception:

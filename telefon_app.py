@@ -1403,7 +1403,7 @@ def translate_text():
             f"For 'let's go' in French output 'Allons-y !'. "
             f"For transfer/reload commands ('pretovariti', 'prebaciti na drugu paletu'), use natural transfer/relocate phrasing in {dst_rule}, not 'load again'. "
             f"Serbian: Latin unless Cyrillic asked. Hindi: Devanagari ('पैलेट' for pallet).\n\n{tekst}",
-            timeout_ms=8000
+            timeout_ms=12000
         )
         prevod = (odgovor.text or "").strip()
         if prevod:

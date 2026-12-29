@@ -636,19 +636,10 @@ LANGUAGES = [
     ("Yiddish", "yi", "ייִדיש", "jidis"),
 ]
 
-def _fast_config(timeout_ms: int):
-    try:
-        return types.GenerateContentConfig(
-            http_options=types.HttpOptions(timeout=timeout_ms),
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
-        )
-    except Exception:
-        return types.GenerateContentConfig(
-            http_options=types.HttpOptions(timeout=timeout_ms)
-        )
-
 def pozovi_gemini(contents, timeout_ms: int = 8000):
-    cfg = _fast_config(timeout_ms)
+    cfg = types.GenerateContentConfig(
+        http_options=types.HttpOptions(timeout=timeout_ms)
+    )
     try:
         return client.models.generate_content(
             model="gemini-3.5-flash-lite",

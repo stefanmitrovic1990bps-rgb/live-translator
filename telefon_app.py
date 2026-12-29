@@ -758,7 +758,7 @@ HTML_STRANICA = """
       <strong style="font-size:18px;">Daily 15-min free limit reached</strong>
       <button class="close-btn" onclick="zatvoriPaywall()">✕</button>
     </div>
-    <p id="paywallResetInfo" style="margin:0; color:#94a3b8; font-size:13px;">Resets at midnight (24h).</p>
+    <p id="paywallResetInfo" style="margin:0; color:#94a3b8; font-size:13px;">Resets at midnight (24h). No ads inside the app.</p>
     <p style="margin:0; color:#cbd5e1; font-size:14px;">Choose a time package (Google Play Billing required on Android release):</p>
     <div id="packList" style="display:flex; flex-direction:column; gap:8px;"></div>
   </div>
@@ -856,7 +856,7 @@ HTML_STRANICA = """
     const s = Math.max(0, Number(sec || 0));
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
-    return `Resets at midnight (in ${h}h ${m}m).`;
+    return `Resets at midnight (in ${h}h ${m}m). No ads inside the app.`;
   }
 
   function obradiUpozorenja(data) {
@@ -954,7 +954,7 @@ HTML_STRANICA = """
   function filtrirajJezike() { const q = document.getElementById("searchInput").value.trim().toLowerCase(); prikaziListu(!q ? listaJezika : listaJezika.filter(i => (i[0] + " " + i[2] + " " + (i[3] || "")).toLowerCase().includes(q))); }
   async function novaPrica() { document.getElementById("chatBox").innerHTML = ""; document.getElementById("status").innerText = "Cleared."; stopTtsWatch(); setAvatarSpeaking(false); await guardedFetch("/reset", { method: "POST" }); }
   async function podeliAplikaciju() { if (navigator.share) { try { await navigator.share({ title: "Live Translator AI", url: window.location.href }); } catch (_) {} } }
-  function dodajPoruku(tekst, klasa, jezik = null) { const div = document.createElement("div"); div.className = "bubble " + klasa; const span = document.createElement("div"); span.innerText = tekst; div.appendChild(span); if (klasa === "src" && !tekst.startsWith("📷 ")) { const h = document.createElement("div"); h.className = "edit-hint"; h.innerText = "Tap to edit word"; div.appendChild(h); div.onclick = async () => { const n = prompt("Edit text:", span.innerText); if (n && n.trim() && n.trim() !== span.innerText) { span.innerText = n.trim(); await prevediIProcitaj(n.trim(), srcLang, dstLang, false); } }; } if (klasa === "dst" && jezik) { const b = document.createElement("button"); b.className = "speak-btn"; b.innerHTML = "🔊 Listen again"; b.onclick = () => procitaj(tekst, jezik); div.appendChild(b); } const box = document.getElementById("chatBox"); box.appendChild(div); box.scrollTop = box.scrollHeight; }
+  function dodajPoruku(tekst, klasa, jezik = null) { const div = document.createElement("div"); div.className = "bubble " + klasa; const span = document.createElement("div"); span.innerText = tekst; div.appendChild(span); if (klasa === "src" && !tekst.startsWith("📷 ")) { const h = document.createElement("div"); h.className = "edit-hint"; h.innerText = "Tap to edit word"; div.appendChild(h); div.onclick = async () => { ocistiTajmer(); const n = prompt("Edit text:", span.innerText); if (n && n.trim() && n.trim() !== span.innerText) { span.innerText = n.trim(); await prevediIProcitaj(n.trim(), srcLang, dstLang, false); } }; } if (klasa === "dst" && jezik) { const b = document.createElement("button"); b.className = "speak-btn"; b.innerHTML = "🔊 Listen again"; b.onclick = () => procitaj(tekst, jezik); div.appendChild(b); } const box = document.getElementById("chatBox"); box.appendChild(div); box.scrollTop = box.scrollHeight; }
   function procitaj(tekst, jezik, onDone = null) { if (utisano || jacinaZvuka <= 0 || !("speechSynthesis" in window)) { stopTtsWatch(); setAvatarSpeaking(false); if (onDone) onDone(); return; } try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(tekst); u.lang = nadjiKod(jezik); u.volume = jacinaZvuka; u.onstart = () => { setAvatarSpeaking(true); startTtsWatch(); }; u.onend = u.onerror = () => { stopTtsWatch(); setAvatarSpeaking(false); if (onDone) onDone(); }; window.speechSynthesis.speak(u); startTtsWatch(); } catch (_) { stopTtsWatch(); setAvatarSpeaking(false); if (onDone) onDone(); } }
   function ocistiTajmer() { if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; } }
   function ukloniLivePreview() { if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble); liveBubble = null; }
@@ -1022,6 +1022,9 @@ HTML_STRANICA = """
   function ugasiSve(poruka = "Stopped.") { snimam = false; zavrsavaSe = false; ocistiTajmer(); finalTranscript = ""; interimTranscript = ""; ukloniLivePreview(); if (recognition) { const rec = recognition; recognition = null; rec.onresult = null; rec.onend = null; rec.onerror = null; try { rec.abort(); } catch (_) {} } stopTtsWatch(); setAvatarSpeaking(false); try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {} postaviDugmeTalk(); document.getElementById("status").innerText = poruka; }
   async function pokreniSlusanje() { if (!SpeechRecognition) return; ugasiSve("Starting microphone..."); finalTranscript = ""; interimTranscript = ""; snimam = true; postaviDugmeStop(); recognition = new SpeechRecognition(); recognition.lang = nadjiKod(srcLang); recognition.interimResults = true; recognition.onresult = (e) => { const t = e.results[e.results.length - 1][0].transcript.trim(); finalTranscript = t; azurirajLivePreview(t); ocistiTajmer(); silenceTimer = setTimeout(zavrsiIZapocniPrevod, SILENCE_TO_TRANSLATE_MS); }; recognition.onend = () => { if (snimam && !zavrsavaSe) zavrsiIZapocniPrevod(); }; recognition.start(); }
   async function toggleSnimanje() { if (!snimam) await pokreniSlusanje(); else await zavrsiIZapocniPrevod(); }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) ugasiSve("Paused."); else syncAvatarVideos(); });
+  window.addEventListener("pagehide", () => ugasiSve("Paused."));
+  window.addEventListener("pageshow", () => { ugasiSve("Ready. Tap TALK to speak."); syncAvatarVideos(); });
   async function posaljiSliku(input) { if (!input.files || !input.files[0]) return; const status = document.getElementById("status"); status.innerText = "Reading & translating photo..."; const fd = new FormData(); fd.append("image", input.files[0]); fd.append("dst", dstLang); try { const res = await guardedFetch("/translate_image", { method: "POST", body: fd }); const data = await res.json(); if (data.error) { if (data.code === "TRIAL_EXHAUSTED") otvoriPaywall(data.packages, data.resets_in_seconds); else status.innerText = "Error: " + data.error; return; } dodajPoruku("📷 " + (data.original || "Photo text"), "src"); dodajPoruku(data.translated, "dst", dstLang); status.innerText = "Done."; obradiUpozorenja(data); procitaj(data.translated, dstLang); } finally { input.value = ""; } }
   async function posaljiTekst() { const i = document.getElementById("manualTextInput"); const t = i.value.trim(); if (!t) return; i.value = ""; await prevediIProcitaj(t, srcLang, dstLang, true); }
   function toggleMute() { utisano = !utisano; document.getElementById("muteBtn").innerText = utisano ? "🔇" : "🔊"; if (utisano) { stopTtsWatch(); setAvatarSpeaking(false); if (window.speechSynthesis) window.speechSynthesis.cancel(); } else syncAvatarVideos(); }
@@ -1076,7 +1079,9 @@ def translate_image():
         if not tekst:
             return jsonify({"original": "", "translated": "", **q_state})
         odgovor_prevod = pozovi_gemini(
-            f"Translate into natural, fluent {dst}. Native script only (for Hindi, Devanagari only). Output ONLY the translation.\n\n{tekst}"
+            f"Translate into natural, fluent, idiomatic {dst} as used by native speakers worldwide. "
+            f"Preserve exact meaning without inventing verbs or actions not in the source. "
+            f"Native script only (for Hindi, Devanagari only). Output ONLY the translation.\n\n{tekst}"
         )
         return jsonify({
             "original": tekst,
@@ -1102,8 +1107,10 @@ def translate_text():
         return jsonify({"error": "Invalid text length."}), 400
     try:
         odgovor = pozovi_gemini(
-            f"You are an expert human translator for spoken and workplace conversations. "
+            f"You are an expert human interpreter for global spoken, travel, and executive conversations. "
             f"Silently fix obvious speech-to-text typos, missing punctuation, and accidental mid-sentence capitalization. "
+            f"For short confirmations or elliptical replies (such as 'yes I do' without a verb), use the natural idiomatic equivalent in {dst} without inventing unrelated actions like 'work' or 'do' as a job. "
+            f"Apply natural bidirectional phrasing across all languages, including English, French, Spanish, German, and Serbian. "
             f"Keep domain terms consistent in {dst} (for example, in Hindi use 'पैलेट' for pallet, never 'फलेटे'). "
             f"Translate from {src} to natural, concise, everyday {dst} strictly in native script. Output ONLY the translation.\n\n{tekst}"
         )

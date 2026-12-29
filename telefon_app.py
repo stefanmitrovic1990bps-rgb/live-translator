@@ -931,6 +931,7 @@ HTML_STRANICA = """
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null, snimam = false, finalTranscript = "", interimTranscript = "", silenceTimer = null, liveBubble = null, obradjujemPrevod = false;
+  let zavrsavaSe = false, poslednjiPoslatTekst = "", poslednjiPoslatVreme = 0;
   function nadjiJezik(ime) { return SVI_JEZICI_DEFAULT.find(x => x[0] === ime) || SVI_JEZICI_DEFAULT[0]; }
   function nadjiKod(ime) { return nadjiJezik(ime)[1] || "en-GB"; }
 
@@ -964,7 +965,10 @@ HTML_STRANICA = """
   async function prevediIProcitaj(tekst, izvorJezik, ciljniJezik, dodajIzvor = true) {
     const cist = (tekst || "").trim().slice(0, 1500);
     if (!cist || obradjujemPrevod) return;
+    const sada = Date.now();
+    if (dodajIzvor && cist === poslednjiPoslatTekst && (sada - poslednjiPoslatVreme) < 3500) return;
     obradjujemPrevod = true;
+    if (dodajIzvor) { poslednjiPoslatTekst = cist; poslednjiPoslatVreme = sada; }
     const status = document.getElementById("status");
     status.innerText = "Translating...";
     if (dodajIzvor) dodajPoruku(cist, "src");
@@ -990,9 +994,33 @@ HTML_STRANICA = """
     finally { obradjujemPrevod = false; }
   }
 
-  async function zavrsiIZapocniPrevod() { if (!snimam && !finalTranscript && !interimTranscript) return; snimam = false; ocistiTajmer(); postaviDugmeTalk(); const zaPrevod = (finalTranscript + " " + interimTranscript).trim(); finalTranscript = ""; interimTranscript = ""; ukloniLivePreview(); if (recognition) { try { recognition.stop(); } catch (_) {} recognition = null; } if (zaPrevod) await prevediIProcitaj(zaPrevod, srcLang, dstLang, true); }
-  function ugasiSve(poruka = "Stopped.") { snimam = false; ocistiTajmer(); finalTranscript = ""; interimTranscript = ""; ukloniLivePreview(); if (recognition) { try { recognition.abort(); } catch (_) {} recognition = null; } stopTtsWatch(); setAvatarSpeaking(false); try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {} postaviDugmeTalk(); document.getElementById("status").innerText = poruka; }
-  async function pokreniSlusanje() { if (!SpeechRecognition) return; ugasiSve("Starting microphone..."); finalTranscript = ""; interimTranscript = ""; snimam = true; postaviDugmeStop(); recognition = new SpeechRecognition(); recognition.lang = nadjiKod(srcLang); recognition.interimResults = true; recognition.onresult = (e) => { const t = e.results[e.results.length - 1][0].transcript.trim(); finalTranscript = t; azurirajLivePreview(t); ocistiTajmer(); silenceTimer = setTimeout(zavrsiIZapocniPrevod, SILENCE_TO_TRANSLATE_MS); }; recognition.onend = () => { if (snimam) zavrsiIZapocniPrevod(); }; recognition.start(); }
+  async function zavrsiIZapocniPrevod() {
+    if (zavrsavaSe) return;
+    if (!snimam && !finalTranscript && !interimTranscript) return;
+    zavrsavaSe = true;
+    snimam = false;
+    ocistiTajmer();
+    postaviDugmeTalk();
+    const zaPrevod = (finalTranscript + " " + interimTranscript).trim();
+    finalTranscript = "";
+    interimTranscript = "";
+    ukloniLivePreview();
+    if (recognition) {
+      const rec = recognition;
+      recognition = null;
+      rec.onresult = null;
+      rec.onend = null;
+      rec.onerror = null;
+      try { rec.stop(); } catch (_) {}
+    }
+    try {
+      if (zaPrevod) await prevediIProcitaj(zaPrevod, srcLang, dstLang, true);
+    } finally {
+      zavrsavaSe = false;
+    }
+  }
+  function ugasiSve(poruka = "Stopped.") { snimam = false; zavrsavaSe = false; ocistiTajmer(); finalTranscript = ""; interimTranscript = ""; ukloniLivePreview(); if (recognition) { const rec = recognition; recognition = null; rec.onresult = null; rec.onend = null; rec.onerror = null; try { rec.abort(); } catch (_) {} } stopTtsWatch(); setAvatarSpeaking(false); try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {} postaviDugmeTalk(); document.getElementById("status").innerText = poruka; }
+  async function pokreniSlusanje() { if (!SpeechRecognition) return; ugasiSve("Starting microphone..."); finalTranscript = ""; interimTranscript = ""; snimam = true; postaviDugmeStop(); recognition = new SpeechRecognition(); recognition.lang = nadjiKod(srcLang); recognition.interimResults = true; recognition.onresult = (e) => { const t = e.results[e.results.length - 1][0].transcript.trim(); finalTranscript = t; azurirajLivePreview(t); ocistiTajmer(); silenceTimer = setTimeout(zavrsiIZapocniPrevod, SILENCE_TO_TRANSLATE_MS); }; recognition.onend = () => { if (snimam && !zavrsavaSe) zavrsiIZapocniPrevod(); }; recognition.start(); }
   async function toggleSnimanje() { if (!snimam) await pokreniSlusanje(); else await zavrsiIZapocniPrevod(); }
   async function posaljiSliku(input) { if (!input.files || !input.files[0]) return; const status = document.getElementById("status"); status.innerText = "Reading & translating photo..."; const fd = new FormData(); fd.append("image", input.files[0]); fd.append("dst", dstLang); try { const res = await guardedFetch("/translate_image", { method: "POST", body: fd }); const data = await res.json(); if (data.error) { if (data.code === "TRIAL_EXHAUSTED") otvoriPaywall(data.packages, data.resets_in_seconds); else status.innerText = "Error: " + data.error; return; } dodajPoruku("📷 " + (data.original || "Photo text"), "src"); dodajPoruku(data.translated, "dst", dstLang); status.innerText = "Done."; obradiUpozorenja(data); procitaj(data.translated, dstLang); } finally { input.value = ""; } }
   async function posaljiTekst() { const i = document.getElementById("manualTextInput"); const t = i.value.trim(); if (!t) return; i.value = ""; await prevediIProcitaj(t, srcLang, dstLang, true); }

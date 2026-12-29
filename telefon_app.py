@@ -135,6 +135,7 @@ def _norm_phrase(text: str) -> str:
     s = s.replace("sedi", "sit down").replace("lezi", "lie down").replace("ustani", "stand up")
     s = s.replace("idi tamo", "go there").replace("dodji ovamo", "come here").replace("dođi ovamo", "come here")
     s = s.replace("idemo gore", "go up").replace("idemo dole", "go down")
+    s = s.replace("pretovari", "transfer").replace("pretovariti", "transfer").replace("prebaci na drugu paletu", "transfer to another pallet")
     return s
 
 def _cache_get(src: str, dst: str, text: str) -> str | None:
@@ -1277,6 +1278,7 @@ def translate_text():
             f"Fix STT typos. Neutral origin (never assume Serbia). "
             f"For 'yes I do'/'yes I am', output neutral confirmation only (never 'imam'/'radim'). "
             f"For 'let's go' in French output 'Allons-y !'. "
+            f"For transfer/reload commands ('pretovariti', 'prebaciti na drugu paletu'), use natural transfer/relocate phrasing in {dst_rule}, not 'load again'. "
             f"Serbian: Latin unless Cyrillic asked. Hindi: Devanagari ('पैलेट' for pallet).\n\n{tekst}"
         )
         prevod = (odgovor.text or "").strip()

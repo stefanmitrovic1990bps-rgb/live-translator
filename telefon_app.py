@@ -636,7 +636,7 @@ LANGUAGES = [
     ("Yiddish", "yi", "ייִדיש", "jidis"),
 ]
 
-def pozovi_gemini(contents, timeout_ms: int = 8000):
+def pozovi_gemini(contents, timeout_ms: int = 12000):
     cfg = types.GenerateContentConfig(
         http_options=types.HttpOptions(timeout=timeout_ms)
     )
